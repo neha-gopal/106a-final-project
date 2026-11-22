@@ -1,0 +1,10 @@
+# Notes for AI helpers
+
+This is a student team's repo for the C106A final project. Keep everything simple and student level.
+
+- Follow `HOW_WE_WORK.md`: work on a branch, never push to `main`, and open a pull request.
+- Our own code goes in `src/maze_pusher/`. Do not edit `src/ros2_aruco/` (staff code).
+- Do not add new top-level folders, frameworks, or tools unless the team asks.
+- Do not commit build outputs, rosbags, videos, or large files.
+- If you add or move files, keep the folder table in `README.md` correct.
+- `docs/project_plan.pdf` is the source of truth for what we are building.

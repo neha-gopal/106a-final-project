@@ -1,0 +1,37 @@
+# Stays on Gary's computer only
+local-only/
+
+# ROS 2 build outputs (colcon)
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Robot data and videos: too big for GitHub, use the team Drive folder
+*.db3
+*.mcap
+*.bag
+*.mp4
+*.mov
+*.avi
+
+# LaTeX build files
+*.aux
+*.out
+*.toc
+*.synctex.gz
+*.fdb_latexmk
+*.fls
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
