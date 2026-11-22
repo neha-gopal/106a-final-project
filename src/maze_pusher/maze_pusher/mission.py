@@ -1,0 +1,426 @@
+"""The whole task as one state machine (plan Section 8).
+
+    LOCALIZE -> FIND_BOXES -> PLAN -> DRIVE_TO_PUSH -> PUSH -> CHECK -> PLAN ...
+    ending in DONE, UNSOLVABLE, or FAILED.
+
+PLAN is the hub: it replans from each box's last measured cell. After every
+push the robot backs up, re-measures the box, and decides: carry on, top up a
+short push, replan, or stop. Every problem leads either to a re-measure and
+replan or to a logged stop, never to a guess.
+
+There is no ROS in here. Call update() about 20 times a second with the
+robot's odometry pose, its map pose (AMCL), and any new tag detections, and
+send back the (v, w) it returns. The ROS node and the simulator both do this.
+"""
+import math
+
+from maze_pusher import box_estimator, maze, planner, settings
+from maze_pusher.geometry import Pose, compose, invert, wrap
+from maze_pusher.motion import BackUp, Straight, Turn, Wait
+
+TAGS = {"block": settings.BLOCK_TAG, "obstacle": settings.OBSTACLE_TAG}
+LOOKOUTS = [(2, 0), (2, 1)]   # where to look up the corridor if a box is missing at the start
+MAX_PUSHES = 20
+MAX_TOPUPS = 2
+
+
+class Do:
+    """A step that runs a function and finishes at once."""
+
+    def __init__(self, function):
+        function()
+        self.done = True
+
+    def step(self, pose, dt):
+        return 0.0, 0.0
+
+
+class Mission:
+    def __init__(self, expect_obstacle=False):
+        self.needed = ["block"] + (["obstacle"] if expect_obstacle else [])
+        self.state = "LOCALIZE"
+        self.result = None          # "DONE", "UNSOLVABLE", or "FAILED" when finished
+        self.estimates = {}         # box name -> BoxEstimate, grid frame
+        self.robot_cell = maze.START
+        self.plan = None            # list of planner.Move, starting from plan_start
+        self.plan_start = maze.START
+        self.pushes = 0
+        self.corrections = 0        # top-ups plus replans after a surprise (plan Section 7)
+        self.log = []               # one row per push, for results/
+        self.events = []            # (time, text), for the terminal and the viewer
+        self.time = 0.0
+        self.odom = Pose(0.0, 0.0, 0.0)
+        self.map_pose = Pose(0.0, 0.0, 0.0)
+        self._detections = []
+        self._steps = []
+        self._motion = None
+        self._deadline = math.inf
+        self._push = None
+        self._topups = 0
+        self._turned_before = False
+        self._searches = 0
+        self._lookouts = list(LOOKOUTS)
+        self._last_push_dir = None
+        self._check_since = 0.0
+        self._extra_backups = 0
+        self._search_since = 0.0
+
+    # ---- Called every control tick ----
+
+    def update(self, t, odom, map_pose, detections=()):
+        dt = max(0.0, t - self.time) if self.time else 0.05
+        self.time, self.odom, self.map_pose = t, odom, map_pose
+        self._detections.extend(detections)
+        self._detections = [d for d in self._detections if d.stamp > t - 15.0]
+        if self.result:
+            return 0.0, 0.0
+        for _ in range(20):
+            if self._motion is None:
+                if not self._steps:
+                    self._next()
+                    if self.result or not self._steps:
+                        return 0.0, 0.0
+                seconds, make = self._steps.pop(0)
+                self._motion = make()
+                self._deadline = t + seconds
+            if t > self._deadline:
+                self._timed_out()
+                continue
+            v, w = self._motion.step(odom, dt)
+            if not self._motion.done:
+                return v, w
+            self._motion = None
+        return 0.0, 0.0
+
+    # ---- What to do when the queued steps run out ----
+
+    def _next(self):
+        if self.state == "LOCALIZE":
+            self._event("waiting for localization to settle")
+            self._queue_wait(2.0)
+            self.state = "LOCALIZE_WAIT"
+        elif self.state == "LOCALIZE_WAIT":
+            self._start_search()
+        elif self.state == "FIND_BOXES":
+            self._finish_search()
+        elif self.state == "PLAN":
+            self._plan_next()
+        elif self.state in ("DRIVE_TO_PUSH", "PUSH"):
+            self._start_check()
+        elif self.state == "CHECK":
+            self._finish_check()
+        elif self.state == "RECOVER":
+            self.state = "PLAN"
+            self._plan_next()
+
+    # ---- FIND_BOXES ----
+
+    def _start_search(self):
+        self.state = "FIND_BOXES"
+        self._searches += 1
+        self._last_push_dir = None  # turning around breaks any straight line of pushes
+        self._search_since = self.time
+        self._event(f"looking for the {', '.join(self._missing()) or 'boxes'}")
+        heading = self.grid_pose().theta
+        for k in range(8):
+            self._queue_turn(heading + k * math.pi / 4)
+            self._queue_wait(settings.SEARCH_PAUSE)
+            self._steps.append((1.0, lambda: Do(self._stop_search_if_found)))
+
+    def _stop_search_if_found(self):
+        self._update_estimates(self._search_since)
+        if not self._missing():
+            self._steps.clear()
+
+    def _finish_search(self):
+        self._update_estimates(self._search_since)
+        missing = self._missing()
+        if not missing:
+            for name in self.needed:
+                e = self.estimates[name]
+                self._event(f"found the {name} in cell {e.cell}")
+            self.state = "PLAN"
+            self._plan_next()
+            return
+        occupied = {e.cell for e in self.estimates.values()}
+        while self._lookouts:
+            lookout = self._lookouts.pop(0)
+            path = planner.walk_path(self.robot_cell, lookout, occupied)
+            if lookout not in occupied and path is not None:
+                self._event(f"still missing the {', '.join(missing)}; looking from cell {lookout}")
+                self._queue_walk(path)
+                self._steps.append((1.0, lambda c=lookout: Do(lambda: setattr(self, "robot_cell", c))))
+                self.state = "LOCALIZE_WAIT"  # search again when the walk is done
+                return
+        self._fail(f"could not find the {', '.join(missing)}")
+
+    # ---- PLAN and DRIVE_TO_PUSH ----
+
+    def _plan_next(self):
+        missing = self._missing()
+        if missing:
+            if self._searches >= 3:
+                self._fail(f"lost the {', '.join(missing)}")
+            else:
+                self.robot_cell = maze.cell_of(*self.grid_pose()[:2])
+                self._start_search()
+            return
+        block = self.estimates["block"]
+        if block.cell == maze.TARGET and self._target_error() <= settings.DONE_TOLERANCE:
+            self._finish("DONE", f"block is {100 * self._target_error():.1f} cm from the target center")
+            return
+        if self.pushes >= MAX_PUSHES:
+            self._fail("too many pushes")
+            return
+        obstacle = self.estimates.get("obstacle")
+        cells = [block.cell] + ([obstacle.cell] if obstacle else [])
+        if self.robot_cell in cells:
+            self._fail(f"a box estimate is on the robot's own cell {self.robot_cell}")
+            return
+        self.plan_start = self.robot_cell
+        self.plan = planner.plan(self.robot_cell, block.cell, obstacle.cell if obstacle else None)
+        if self.plan is None:
+            self._finish("UNSOLVABLE", "no sequence of pushes can get the block to the target")
+            return
+        self._event(f"plan: {planner.describe(self.plan)}")
+        walks = []
+        for move in self.plan:
+            if move.kind == "push":
+                break
+            walks.append(move.direction)
+        push = self.plan[len(walks)]
+        self.state = "DRIVE_TO_PUSH"
+        same_line = not walks and push.direction == self._last_push_dir
+        if not same_line:
+            self._queue_go_to_cell_center()
+            self._queue_walk(walks)
+        self._queue_push(push)
+
+    def _queue_go_to_cell_center(self):
+        """Drive to the center of the robot's planner cell (it may have backed up behind it)."""
+        center = maze.cell_center(self.robot_cell)
+        pose = self.grid_pose()
+        distance = math.hypot(center[0] - pose.x, center[1] - pose.y)
+        if distance < 0.02:
+            return
+        heading = math.atan2(center[1] - pose.y, center[0] - pose.x)
+        if abs(wrap(heading - pose.theta)) > math.radians(20):
+            self._queue_turn(heading)
+        self._queue_straight(lambda: (self.grid_pose().x, self.grid_pose().y), center, settings.WALK_SPEED)
+
+    def _queue_walk(self, directions):
+        """Walk cell to cell, turning only at cell centers, one straight move per run."""
+        cell, i = self.robot_cell, 0
+        while i < len(directions):
+            d = directions[i]
+            while i < len(directions) and directions[i] == d:
+                cell = maze.neighbor(cell, d)
+                i += 1
+            self._queue_turn(maze.HEADINGS[d])
+            end = maze.cell_center(cell)
+            self._queue_straight(lambda: (self.grid_pose().x, self.grid_pose().y), end, settings.WALK_SPEED)
+        self._steps.append((1.0, lambda c=cell: Do(lambda: setattr(self, "robot_cell", c))))
+
+    def _queue_push(self, move, topup=False):
+        """Push one box one cell, along the line from its measured center to the next cell's center."""
+        box = self.estimates[move.box]
+        from_cell = box.cell if not topup else self._push["from"]
+        to_cell = maze.neighbor(from_cell, move.direction) if not topup else self._push["to"]
+        target = maze.cell_center(to_cell)
+        if topup:
+            dx, dy = maze.DIRECTIONS[move.direction]
+            short = settings.TOPUP_SHORT
+        else:
+            dx, dy = target[0] - box.x, target[1] - box.y
+            n = math.hypot(dx, dy)
+            dx, dy = dx / n, dy / n
+            short = settings.PUSH_SHORT
+        stop = settings.BODY_FRONT + settings.BOX_SIZE / 2 + short
+        end = (target[0] - stop * dx, target[1] - stop * dy)
+
+        def line_start():
+            p = self.grid_pose()
+            along = (p.x - box.x) * dx + (p.y - box.y) * dy
+            return box.x + along * dx, box.y + along * dy
+
+        def begin():
+            self.state = "PUSH"
+            self._push = {"box": move.box, "dir": move.direction, "from": from_cell, "to": to_cell,
+                          "topup": topup, "line": (dx, dy)}
+            if topup:
+                self._topups += 1
+                self.corrections += 1
+            else:
+                self.pushes += 1
+                self._topups = 0
+            self._last_push_dir = move.direction
+            kind = "top-up" if topup else f"push {self.pushes}"
+            self._event(f"{kind}: {move.box} {move.direction} from {from_cell} to {to_cell}")
+
+        if not topup:
+            self._queue_turn(math.atan2(dy, dx))
+        self._steps.append((1.0, lambda: Do(begin)))
+        self._queue_straight(line_start, end, settings.PUSH_SPEED)
+
+    # ---- CHECK ----
+
+    def _start_check(self):
+        push = self._push
+        self.state = "CHECK"
+        self.robot_cell = push["from"]
+        center = maze.cell_center(push["from"])
+        dx, dy = maze.DIRECTIONS[push["dir"]]
+        pose = self.grid_pose()
+        back = max(0.05, (pose.x - center[0]) * dx + (pose.y - center[1]) * dy + settings.BACKUP_MARGIN)
+        self._extra_backups = 0
+        self._steps.append((1.0, lambda: Do(lambda: setattr(self, "_check_since", self.time))))
+        self._queue_back_up(back)
+        self._queue_wait(settings.LOOK_TIME)
+
+    def _finish_check(self):
+        push = self._push
+        name = push["box"]
+        self._update_estimates(self._check_since)
+        fresh = box_estimator.estimate(self._detections, TAGS[name], self._check_since, settings.MIN_DETECTIONS)
+        if fresh is None:
+            if self._extra_backups < 2:
+                self._extra_backups += 1
+                self._event(f"can't see the {name} yet; backing up a little more")
+                self._queue_back_up(0.10)
+                self._queue_wait(settings.LOOK_TIME)
+                return
+            self._event(f"lost the {name}; searching")
+            self.estimates.pop(name, None)
+            self.corrections += 1
+            self.state = "PLAN"
+            self._plan_next()
+            return
+        self.estimates[name] = fresh
+        expected = push["to"]
+        dx, dy = maze.DIRECTIONS[push["dir"]]
+        cx, cy = maze.cell_center(expected)
+        shortfall = (cx - fresh.x) * dx + (cy - fresh.y) * dy
+        turned = abs(math.degrees(fresh.psi)) > settings.TURNED_LIMIT_DEG
+        self.log.append({
+            "time": round(self.time, 2), "push": self.pushes, "box": name,
+            "kind": "top-up" if push["topup"] else "push", "direction": push["dir"],
+            "planned_cell": expected, "measured_cell": fresh.cell,
+            "x": round(fresh.x, 4), "y": round(fresh.y, 4),
+            "rotation_deg": round(math.degrees(fresh.psi), 1), "shortfall_cm": round(100 * shortfall, 1),
+        })
+        if turned and self._turned_before:
+            self._fail(f"the {name} stayed turned {math.degrees(fresh.psi):.0f} degrees")
+            return
+        self._turned_before = turned
+
+        if fresh.cell != expected:
+            self.corrections += 1
+            self._event(f"the {name} ended in {fresh.cell}, not {expected}: replanning")
+            self.state = "PLAN"
+            self._plan_next()
+            return
+
+        needs_topup = shortfall > settings.SHORTFALL_NOISE and self._topups < MAX_TOPUPS
+        if name == "block" and fresh.cell == maze.TARGET:
+            if needs_topup:
+                self._queue_topup()
+                return
+            note = ""
+            if self._target_error() > settings.DONE_TOLERANCE:
+                # Not short, so the error is sideways or in the estimate; another push can't fix it.
+                note = " (over 5 cm by our estimate; check it with the ruler)"
+            self._finish("DONE", f"block is {100 * self._target_error():.1f} cm from the target center{note}")
+            return
+        if needs_topup and self._direction_changes_next():
+            self._queue_topup()
+            return
+        self.state = "PLAN"
+        self._plan_next()
+
+    def _direction_changes_next(self):
+        obstacle = self.estimates.get("obstacle")
+        moves = planner.plan(self.robot_cell, self.estimates["block"].cell, obstacle.cell if obstacle else None)
+        nxt = next((m for m in moves or [] if m.kind == "push"), None)
+        return nxt is None or nxt.direction != self._push["dir"] or nxt.box != self._push["box"]
+
+    def _queue_topup(self):
+        self._event(f"the {self._push['box']} stopped short; topping up")
+        self._queue_push(planner.Move("push", self._push["dir"], self._push["box"]), topup=True)
+
+    # ---- Problems ----
+
+    def _timed_out(self):
+        self._steps.clear()
+        self._motion = None
+        self.corrections += 1
+        if self.state == "PUSH":
+            self._event("push took too long; checking the box")
+            self._start_check()
+        else:
+            self._event(f"move took too long in {self.state}; backing up and replanning")
+            self.state = "RECOVER"
+            self.robot_cell = maze.cell_of(*self.grid_pose()[:2])
+            self._queue_back_up(0.10)
+
+    def _fail(self, reason):
+        self._finish("FAILED", reason)
+
+    def _finish(self, result, reason):
+        self.result, self.state = result, result
+        self._steps.clear()
+        self._motion = None
+        self._event(f"{result}: {reason}")
+
+    # ---- Helpers ----
+
+    def grid_pose(self):
+        return maze.map_to_grid(self.map_pose)
+
+    def _odom_from_grid(self):
+        """The transform that takes grid-frame points into the odom frame right now."""
+        return compose(self.odom, invert(self.grid_pose()))
+
+    def _to_odom(self, point):
+        p = compose(self._odom_from_grid(), Pose(point[0], point[1], 0.0))
+        return p.x, p.y
+
+    def _queue_turn(self, grid_heading):
+        def make():
+            offset = self.odom.theta - self.grid_pose().theta
+            return Turn(wrap(grid_heading + offset))
+        self._steps.append((10.0, make))
+
+    def _queue_straight(self, start, end, speed):
+        """start is a function giving the grid-frame start point when the move begins."""
+        def make():
+            s = start()
+            return Straight(self._to_odom(s), self._to_odom(end), speed)
+        length_guess = 2.0
+        self._steps.append((length_guess / speed + 5.0, make))
+
+    def _queue_back_up(self, distance):
+        self._steps.append((distance / settings.BACKUP_SPEED * 2 + 3.0, lambda: BackUp(self.odom, distance)))
+
+    def _queue_wait(self, seconds):
+        self._steps.append((seconds + 1.0, lambda: Wait(seconds)))
+
+    def _update_estimates(self, since):
+        for name in ("block", "obstacle"):
+            e = box_estimator.estimate(self._detections, TAGS[name], since, settings.MIN_DETECTIONS)
+            if e is not None:
+                self.estimates[name] = e
+
+    def _missing(self):
+        return [n for n in self.needed if n not in self.estimates]
+
+    def _target_error(self):
+        b = self.estimates["block"]
+        tx, ty = maze.cell_center(maze.TARGET)
+        return math.hypot(b.x - tx, b.y - ty)
+
+    def _event(self, text):
+        self.events.append((round(self.time, 1), text))
+
+    def summary(self):
+        return {"result": self.result, "pushes": self.pushes, "corrections": self.corrections,
+                "time": round(self.time, 1), "reason": self.events[-1][1] if self.events else ""}

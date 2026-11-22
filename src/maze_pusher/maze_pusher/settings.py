@@ -1,0 +1,47 @@
+"""Every number we measure or tune, in one place.
+
+The robot code, the launch files, and the simulator all read this file, so
+after Session 1 you change a number here once and everything follows.
+Units are meters, seconds, and radians unless a name ends in _DEG.
+"""
+
+# ---- Camera: measure these on the robot (plan Section 4) ----
+CAMERA_X = 0.115          # camera lens ahead of base_link (Lab 4's placeholder)
+CAMERA_Z = 0.0            # camera lens above base_link (Lab 4's placeholder)
+CAMERA_TILT_DEG = 0.0     # how far the camera points down
+
+# ---- Tags ----
+# Every box has the SAME tag ID on all four sides. The staff detector
+# (src/ros2_aruco) ignores marker_size for IDs 1-11: it always treats
+# 1-5 and 11 as 50 mm tags and 6-10 as 150 mm tags. So:
+#   50 mm tags  -> block 1, obstacle 5
+#   150 mm tags -> block 6, obstacle 7
+BLOCK_TAG = 1
+OBSTACLE_TAG = 5
+MARKER_SIZE = 0.05        # only used for tag IDs outside 1-11
+
+# ---- Robot and boxes ----
+BODY_FRONT = 0.04         # front of the robot body ahead of base_link
+BOX_SIZE = 0.20           # box width; each tag is centered on a side
+
+# ---- Driving (plan Section 7) ----
+WALK_SPEED = 0.15         # m/s between pushes
+PUSH_SPEED = 0.08         # m/s while pushing
+BACKUP_SPEED = 0.08       # m/s backing up after a push
+OFFSET_L = 0.10           # point-offset distance l (Lab 8)
+K_POINT = 1.5             # point-offset gain k, 1/s
+K_TURN = 2.0              # heading gain, 1/s
+MAX_TURN_RATE = 1.0       # rad/s
+MIN_TURN_RATE = 0.15      # rad/s; slower than this the real wheels may not move
+TURN_TOLERANCE_DEG = 1.5
+PUSH_SHORT = 0.02         # a push aims to leave the box this far short of the cell center
+TOPUP_SHORT = 0.01        # a top-up push aims for this
+
+# ---- Checking after each push (plan Section 7, outer loop) ----
+LOOK_TIME = 1.0           # seconds standing still to collect tag detections
+BACKUP_MARGIN = 0.05      # back up this far past the cell center so the tag is far enough to read
+MIN_DETECTIONS = 5        # fewer than this and the box counts as not seen
+SHORTFALL_NOISE = 0.03    # a box farther short than this gets a top-up push
+TURNED_LIMIT_DEG = 15     # a box turned more than this must be squared by the next push
+DONE_TOLERANCE = 0.05     # the block counts as on target within this distance
+SEARCH_PAUSE = 1.0        # seconds at each heading while searching for boxes

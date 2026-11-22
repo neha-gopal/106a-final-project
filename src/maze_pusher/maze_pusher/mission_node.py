@@ -1,0 +1,250 @@
+"""ROS node that runs our mission, on the real TurtleBot or against the simulator node.
+
+    ros2 run maze_pusher mission --ros-args -p layout:=L2
+    ros2 run maze_pusher mission --ros-args -p mode:=measure   # just print box estimates
+
+Reads   TF odom -> base_link (wheel odometry), TF map -> base_link (AMCL),
+        /aruco_markers (the tag detector, poses in the camera frame)
+Sends   /cmd_vel, /initialpose (seeds AMCL at the start cell),
+        /maze_pusher/markers (maze, box estimates, and plan for RViz)
+Saves   one CSV per run in log_dir (default ~/maze_pusher_logs)
+"""
+import csv
+import math
+import os
+import time
+
+import rclpy
+from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
+from rclpy.duration import Duration
+from rclpy.node import Node
+from rclpy.time import Time
+from ros2_aruco_interfaces.msg import ArucoMarkers
+from tf2_ros import Buffer, TransformException, TransformListener
+from visualization_msgs.msg import Marker, MarkerArray
+
+from maze_pusher import box_estimator, frames, maze, settings
+from maze_pusher.box_estimator import TagDetection
+from maze_pusher.geometry import Pose
+from maze_pusher.mission import TAGS, Mission
+
+CONTROL_PERIOD = 0.05
+
+
+class MissionNode(Node):
+    def __init__(self):
+        super().__init__("mission")
+        self.declare_parameter("layout", "L1")
+        self.declare_parameter("mode", "run")          # "run" or "measure"
+        self.declare_parameter("log_dir", "~/maze_pusher_logs")
+        self.layout = self.get_parameter("layout").value
+        self.mode = self.get_parameter("mode").value
+        self.log_dir = os.path.expanduser(self.get_parameter("log_dir").value)
+        has_obstacle = maze.LAYOUTS.get(self.layout, {}).get("obstacle") is not None
+        self.mission = Mission(expect_obstacle=has_obstacle)
+
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.cmd_pub = self.create_publisher(Twist, "/cmd_vel", 10)
+        self.pose_pub = self.create_publisher(PoseWithCovarianceStamped, "/initialpose", 10)
+        self.marker_pub = self.create_publisher(MarkerArray, "/maze_pusher/markers", 10)
+        self.create_subscription(ArucoMarkers, "/aruco_markers", self.on_markers, 10)
+
+        self.t0 = self.get_clock().now()
+        self.pending = []           # marker messages waiting for their TF
+        self.measured = []          # detections, for measure mode
+        self.events_shown = 0
+        self.finished = False
+        self.seeds_left = 3
+        self.next_print = 2.0
+        self.create_timer(CONTROL_PERIOD, self.tick)
+        self.create_timer(0.5, self.publish_markers)
+        self.create_timer(0.5, self.seed_amcl)
+        self.get_logger().info(f"mission node: layout {self.layout}, mode {self.mode}")
+
+    # ---- Inputs ----
+
+    def seconds(self, stamp=None):
+        now = self.get_clock().now() if stamp is None else Time.from_msg(stamp)
+        return (now - self.t0).nanoseconds * 1e-9
+
+    def on_markers(self, msg):
+        self.pending.append(msg)
+
+    def lookup(self, parent, child, stamp=None):
+        when = Time() if stamp is None else Time.from_msg(stamp)
+        return self.tf_buffer.lookup_transform(parent, child, when)
+
+    def pose(self, parent):
+        try:
+            t = self.lookup(parent, "base_link").transform
+        except TransformException:
+            return None
+        q = t.rotation
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        return Pose(t.translation.x, t.translation.y, yaw)
+
+    def new_detections(self):
+        """Move waiting tag messages into the map frame, each at its own timestamp."""
+        out, keep = [], []
+        for msg in self.pending:
+            try:
+                tf = self.lookup("map", msg.header.frame_id, msg.header.stamp).transform
+            except TransformException:
+                if self.seconds() - self.seconds(msg.header.stamp) < 1.0:
+                    keep.append(msg)  # TF may not have caught up yet
+                continue
+            translation = (tf.translation.x, tf.translation.y, tf.translation.z)
+            rotation = (tf.rotation.x, tf.rotation.y, tf.rotation.z, tf.rotation.w)
+            stamp = self.seconds(msg.header.stamp)
+            for tag_id, p in zip(msg.marker_ids, msg.poses):
+                position = (p.position.x, p.position.y, p.position.z)
+                quaternion = (p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w)
+                x, y, yaw = frames.tag_on_floor(translation, rotation, position, quaternion)
+                out.append(TagDetection(int(tag_id), x, y, yaw, stamp))
+        self.pending = keep
+        return out
+
+    def seed_amcl(self):
+        """Tell AMCL the robot starts at the center of the start cell, facing east (as Lab 4 did)."""
+        if self.seeds_left <= 0:
+            return
+        self.seeds_left -= 1
+        start = maze.grid_to_map(Pose(*maze.cell_center(maze.START), 0.0))
+        msg = PoseWithCovarianceStamped()
+        msg.header.frame_id = "map"
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.pose.pose.position.x, msg.pose.pose.position.y = start.x, start.y
+        msg.pose.pose.orientation.z = math.sin(start.theta / 2)
+        msg.pose.pose.orientation.w = math.cos(start.theta / 2)
+        msg.pose.covariance[0] = msg.pose.covariance[7] = 0.01
+        msg.pose.covariance[35] = 0.01
+        self.pose_pub.publish(msg)
+
+    # ---- Control loop ----
+
+    def tick(self):
+        t = self.seconds()
+        detections = self.new_detections()
+        if self.mode == "measure":
+            self.measure(t, detections)
+            return
+        if self.finished:
+            return
+        odom, map_pose = self.pose("odom"), self.pose("map")
+        if odom is None or map_pose is None:
+            self.get_logger().info("waiting for TF odom and map -> base_link", throttle_duration_sec=2.0)
+            self.cmd_pub.publish(Twist())
+            return
+        v, w = self.mission.update(t, odom, map_pose, detections)
+        cmd = Twist()
+        cmd.linear.x, cmd.angular.z = float(v), float(w)
+        self.cmd_pub.publish(cmd)
+        for when, text in self.mission.events[self.events_shown:]:
+            self.get_logger().info(f"[{when:6.1f} s] {text}")
+        self.events_shown = len(self.mission.events)
+        if self.mission.result:
+            self.finished = True
+            self.cmd_pub.publish(Twist())
+            self.save_log()
+
+    def measure(self, t, detections):
+        """Session 1 helper: print each box's estimate every 2 seconds."""
+        self.measured = [d for d in self.measured + detections if d.stamp > t - 2.0]
+        if t < self.next_print:
+            return
+        self.next_print = t + 2.0
+        for name, tag in TAGS.items():
+            e = box_estimator.estimate(self.measured, tag)
+            if e is None:
+                self.get_logger().info(f"{name} (tag {tag}): not seen")
+            else:
+                self.get_logger().info(
+                    f"{name} (tag {tag}): center ({100 * e.x:.1f}, {100 * e.y:.1f}) cm, cell {e.cell}, "
+                    f"rotation {math.degrees(e.psi):+.1f} deg, from {e.count} detections")
+
+    def save_log(self):
+        os.makedirs(self.log_dir, exist_ok=True)
+        path = os.path.join(self.log_dir, f"{self.layout}_{time.strftime('%Y%m%d-%H%M%S')}.csv")
+        rows = self.mission.log
+        fields = list(rows[0].keys()) if rows else ["time"]
+        with open(path, "w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(rows)
+            f.write(f"# {self.mission.summary()}\n")
+        self.get_logger().info(f"result: {self.mission.summary()}  log: {path}")
+
+    # ---- RViz ----
+
+    def publish_markers(self):
+        array = MarkerArray()
+        stamp = self.get_clock().now().to_msg()
+
+        def marker(mid, kind, rgba, scale):
+            m = Marker()
+            m.header.frame_id, m.header.stamp = "map", stamp
+            m.ns, m.id, m.type, m.action = "maze_pusher", mid, kind, Marker.ADD
+            m.color.r, m.color.g, m.color.b, m.color.a = rgba
+            m.scale.x, m.scale.y, m.scale.z = scale
+            m.pose.orientation.w = 1.0
+            return m
+
+        def point(x, y, z=0.0):
+            from geometry_msgs.msg import Point
+            p = maze.grid_to_map(Pose(x, y, 0.0))
+            return Point(x=p.x, y=p.y, z=z)
+
+        walls = marker(0, Marker.LINE_LIST, (0.1, 0.1, 0.1, 1.0), (0.02, 0.0, 0.0))
+        for a, b in maze.WALLS:
+            walls.points += [point(*maze.corner_point(a), 0.05), point(*maze.corner_point(b), 0.05)]
+        array.markers.append(walls)
+
+        target = marker(1, Marker.CUBE, (0.3, 0.8, 0.3, 0.4), (maze.CELL, maze.CELL, 0.005))
+        target.pose.position = point(*maze.cell_center(maze.TARGET))
+        array.markers.append(target)
+
+        colors = {"block": (0.2, 0.2, 0.2, 0.7), "obstacle": (0.9, 0.5, 0.2, 0.7)}
+        for i, name in enumerate(("block", "obstacle")):
+            e = self.mission.estimates.get(name)
+            m = marker(2 + i, Marker.CUBE, colors[name], (settings.BOX_SIZE, settings.BOX_SIZE, 0.1))
+            if e is None:
+                m.action = Marker.DELETE
+            else:
+                m.pose.position = point(e.x, e.y, 0.05)
+                yaw = maze.grid_to_map(Pose(e.x, e.y, e.psi)).theta
+                m.pose.orientation.z, m.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+            array.markers.append(m)
+
+        path = marker(4, Marker.LINE_STRIP, (0.2, 0.4, 1.0, 0.9), (0.02, 0.0, 0.0))
+        cell = self.mission.plan_start
+        path.points.append(point(*maze.cell_center(cell), 0.02))
+        for move in self.mission.plan or []:
+            cell = maze.neighbor(cell, move.direction)
+            path.points.append(point(*maze.cell_center(cell), 0.02))
+        if len(path.points) < 2:
+            path.action = Marker.DELETE
+        array.markers.append(path)
+
+        text = marker(5, Marker.TEXT_VIEW_FACING, (0.0, 0.0, 0.0, 1.0), (0.0, 0.0, 0.08))
+        text.pose.position = point(maze.CELL * 2, maze.CELL * 5, 0.2)
+        text.text = f"{self.layout}: {self.mission.state}  pushes {self.mission.pushes}"
+        array.markers.append(text)
+        self.marker_pub.publish(array)
+
+
+def main():
+    rclpy.init()
+    node = MissionNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.cmd_pub.publish(Twist())  # never leave the robot driving
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == "__main__":
+    main()
