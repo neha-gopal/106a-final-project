@@ -2,7 +2,7 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>maze_pusher</name>
-  <version>0.0.0</version>
+  <version>0.1.0</version>
   <description>C106A final project: TurtleBot pushes boxes through a maze to a target.</description>
   <maintainer email="GarySUppal@users.noreply.github.com">C106A Maze Pusher team</maintainer>
   <license>TODO</license>
@@ -10,8 +10,15 @@
   <depend>rclpy</depend>
   <depend>geometry_msgs</depend>
   <depend>nav_msgs</depend>
+  <depend>visualization_msgs</depend>
   <depend>tf2_ros</depend>
   <depend>ros2_aruco_interfaces</depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>ros2_aruco</exec_depend>
+  <exec_depend>nav2_bringup</exec_depend>
+  <exec_depend>turtlebot3_navigation2</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
 
   <test_depend>python3-pytest</test_depend>
 

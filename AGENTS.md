@@ -8,3 +8,6 @@ This is a student team's repo for the C106A final project. Keep everything simpl
 - Do not commit build outputs, rosbags, videos, or large files.
 - If you add or move files, keep the folder table in `README.md` correct.
 - `docs/project_plan.pdf` is the source of truth for what we are building.
+- Numbers we measure or tune go in `src/maze_pusher/maze_pusher/settings.py`, not in the code.
+- Only `mission_node.py` and `sim_node.py` may import ROS; keep everything else plain Python so it runs in the simulator and the tests.
+- Run `python3 -m pytest src/maze_pusher/test` before opening a pull request.

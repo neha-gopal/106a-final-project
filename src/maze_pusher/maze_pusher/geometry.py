@@ -1,12 +1,32 @@
-"""Small 2D geometry helpers for the simulator."""
+"""Small 2D geometry helpers shared by the robot code and the simulator."""
 import math
+from collections import namedtuple
 
 import numpy as np
 
+Pose = namedtuple("Pose", "x y theta")  # a position and heading on the floor
+
 
 def wrap(angle):
-    """Map an angle into [-pi, pi)."""
+    """Map an angle into [-pi, pi). Use this for every angle error."""
     return (angle + math.pi) % (2 * math.pi) - math.pi
+
+
+def compose(a, b):
+    """Pose b given relative to pose a, expressed in a's parent frame (a then b)."""
+    c, s = math.cos(a.theta), math.sin(a.theta)
+    return Pose(a.x + c * b.x - s * b.y, a.y + s * b.x + c * b.y, wrap(a.theta + b.theta))
+
+
+def invert(a):
+    """The pose that undoes a: compose(a, invert(a)) is (0, 0, 0)."""
+    c, s = math.cos(a.theta), math.sin(a.theta)
+    return Pose(-c * a.x - s * a.y, s * a.x - c * a.y, wrap(-a.theta))
+
+
+def wrap90(angle):
+    """Map an angle into [-pi/4, pi/4). A square box looks the same every 90 degrees."""
+    return (angle + math.pi / 4) % (math.pi / 2) - math.pi / 4
 
 
 def rectangle(xmin, xmax, ymin, ymax):

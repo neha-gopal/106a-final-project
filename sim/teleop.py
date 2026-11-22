@@ -1,7 +1,7 @@
 """Drive the simulated TurtleBot with the keyboard, like turtlebot3_teleop.
 
     python3 sim/teleop.py        # layout L1
-    python3 sim/teleop.py L3     # any layout in sim/maze.py
+    python3 sim/teleop.py L3     # any layout: L1, L2, L3, L4, empty
 
 Click the window first, then use:
     w / x   speed up forward / backward
@@ -11,11 +11,12 @@ Click the window first, then use:
 """
 import sys
 
+import setup_path  # noqa: F401
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
 
+from maze_pusher.sim.world import MAX_V, MAX_W, MazeSim
 from viewer import Viewer
-from world import MAX_V, MAX_W, MazeSim
 
 plt.rcParams["keymap.save"] = [k for k in plt.rcParams["keymap.save"] if k != "s"]
 

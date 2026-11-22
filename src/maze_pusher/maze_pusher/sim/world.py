@@ -2,20 +2,23 @@
 
 This is not Gazebo. It models only what our code needs: driving, bumping into
 walls, pushing boxes, wheel odometry, an AMCL-style map pose, and ArUco tag
-detections. Units are meters, seconds, and radians. The map frame has its
-origin at the center of the start cell, with x pointing east and y north.
+detections. Units are meters, seconds, and radians. Positions inside the
+simulator are in the grid frame (see maze.py); what it reports to our code
+is in the map and odom frames, like the real robot.
 
-The numbers in CAPITALS are starting guesses. Replace them with what we
-measure on the real robot in Session 1.
+The numbers in CAPITALS are guesses about the real world. Replace them with
+what we measure in Session 1. Numbers we control live in settings.py.
 """
 import math
+from collections import namedtuple
 from dataclasses import dataclass, replace
 
 import numpy as np
 
-import maze
-from geometry import (contact_point, cross, overlap, rectangle, segment_hits_polygon,
-                      transform, wrap)
+from maze_pusher import maze, settings
+from maze_pusher.box_estimator import TagDetection
+from maze_pusher.geometry import (Pose, contact_point, cross, overlap, rectangle,
+                                  segment_hits_polygon, transform, wrap)
 
 DT = 0.02  # seconds per physics step
 
@@ -24,19 +27,17 @@ MAX_V = 0.22                     # m/s
 MAX_W = 2.84                     # rad/s
 MAX_ACCEL = 1.0                  # m/s^2
 MAX_ALPHA = 5.0                  # rad/s^2
-BODY = rectangle(-0.098, 0.040, -0.089, 0.089)  # footprint around base_link; the front is 4 cm ahead
+BODY = rectangle(-0.098, settings.BODY_FRONT, -0.089, 0.089)  # footprint around base_link
 
 # Camera
-CAMERA_X = 0.115                 # how far ahead of base_link (Lab 4's placeholder; measure it)
-CAMERA_MOUNT = rectangle(0.040, CAMERA_X + 0.01, -0.02, 0.02)  # hits walls, passes over the low boxes
+CAMERA_MOUNT = rectangle(settings.BODY_FRONT, settings.CAMERA_X + 0.01, -0.02, 0.02)  # hits walls, passes over low boxes
 CAMERA_FOV = math.radians(60)    # horizontal field of view
 TAG_RANGE = (0.15, 1.0)          # tags read reliably between these distances from the camera
 TAG_MAX_ANGLE = math.radians(65) # tags seen more edge-on than this are missed
 BLUR_TURN_RATE = 0.6             # turning faster than this (rad/s) blurs the image
 CAMERA_RATE = 10                 # images per second
 
-# Boxes and pushing
-BOX_SIZE = 0.20
+# Pushing
 PUSH_SLIP = 0.03                 # while pushing, the robot really moves 3% less than odometry says
 SPIN = 1.0                       # how fast an off-center contact turns the box
 ROTATION_NOISE = math.radians(2) # random turn per 10 cm of pushing (uneven floor)
@@ -50,27 +51,10 @@ TAG_YAW_STD = math.radians(2)    # grows when a tag is seen head-on
 
 WALL_THICKNESS = 0.01
 
-
-@dataclass
-class Pose:
-    x: float
-    y: float
-    theta: float
-
-
-@dataclass
-class TagDetection:
-    """One tag seen in one camera image, already in the map frame.
-
-    This is what /aruco_markers gives after TF moves the tag into the map
-    frame (as in Lab 4). yaw is the direction the tag's z axis points (out of
-    the tag, toward the camera), flattened onto the floor.
-    """
-    id: int
-    x: float
-    y: float
-    yaw: float
-    stamp: float
+# A tag as the camera sees it: relative to base_link (forward, left, and the
+# direction the tag faces). The ROS simulator node turns this into the
+# camera-frame pose that the real tag detector publishes.
+CameraTag = namedtuple("CameraTag", "id forward left yaw stamp")
 
 
 @dataclass
@@ -79,17 +63,18 @@ class Box:
     x: float
     y: float
     psi: float   # rotation about the vertical
-    tags: tuple  # tag IDs on the box's +x, +y, -x, -y sides
+    tag: int     # the same tag ID is on all four sides
 
     def polygon(self):
-        h = BOX_SIZE / 2
+        h = settings.BOX_SIZE / 2
         return transform(rectangle(-h, h, -h, h), self.x, self.y, self.psi)
 
     def faces(self):
-        """Yield (tag id, tag center x, tag center y, direction the tag faces)."""
-        for k, tag in enumerate(self.tags):
+        """Yield (tag id, tag center x, tag center y, direction the tag faces) for each side."""
+        for k in range(4):
             a = self.psi + k * math.pi / 2
-            yield tag, self.x + BOX_SIZE / 2 * math.cos(a), self.y + BOX_SIZE / 2 * math.sin(a), a
+            half = settings.BOX_SIZE / 2
+            yield self.tag, self.x + half * math.cos(a), self.y + half * math.sin(a), a
 
 
 def advance(pose, distance, turn):
@@ -114,7 +99,7 @@ class MazeSim:
         self.time = 0.0
         x0, y0 = maze.cell_center(maze.START)
         self.robot = Pose(x0, y0, 0.0)        # true pose; our code never gets to read this
-        self.odom_origin = Pose(x0, y0, 0.0)  # where the odom frame started in the map
+        self.odom_origin = Pose(x0, y0, 0.0)  # where the odom frame started
         self.v = 0.0                          # speeds the wheels are really doing
         self.w = 0.0
         self.pushing = False
@@ -122,10 +107,10 @@ class MazeSim:
         self.walls = [wall_polygon(a, b) for a, b in maze.WALLS]
         self.boxes = {}
         setup = maze.LAYOUTS[layout]
-        for name, tags in (("block", maze.BLOCK_TAGS), ("obstacle", maze.OBSTACLE_TAGS)):
+        for name, tag in (("block", settings.BLOCK_TAG), ("obstacle", settings.OBSTACLE_TAG)):
             if setup[name] is not None:
                 x, y = maze.cell_center(setup[name])
-                self.boxes[name] = Box(name, x, y, 0.0, tags)
+                self.boxes[name] = Box(name, x, y, 0.0, tag)
         self.last_image = []                  # tags in the latest image, for the viewer
         self._cmd = (0.0, 0.0)
         self._odom = Pose(0.0, 0.0, 0.0)
@@ -134,6 +119,7 @@ class MazeSim:
         self._next_amcl = 0.0
         self._next_image = 0.0
         self._unread = []
+        self._unread_camera = []
 
     # ---- What our code uses (each one stands for a ROS topic) ----
 
@@ -150,16 +136,22 @@ class MazeSim:
 
     def odom(self):
         """Wheel odometry in the odom frame, which starts at (0, 0, 0), like /odom."""
-        return replace(self._odom)
+        return self._odom
 
     def amcl_pose(self):
         """Robot pose in the map frame with AMCL-like error, like /amcl_pose."""
         e = self._amcl_error
-        return Pose(self.robot.x + e[0], self.robot.y + e[1], wrap(self.robot.theta + e[2]))
+        believed = Pose(self.robot.x + e[0], self.robot.y + e[1], wrap(self.robot.theta + e[2]))
+        return maze.grid_to_map(believed)
 
     def tag_detections(self):
-        """Tags seen since the last call, oldest first, like /aruco_markers moved into the map frame."""
+        """Tags seen since the last call, oldest first, in the map frame (TagDetection)."""
         unread, self._unread = self._unread, []
+        return unread
+
+    def camera_tags(self):
+        """The same tags relative to the robot (CameraTag), for the ROS simulator node."""
+        unread, self._unread_camera = self._unread_camera, []
         return unread
 
     # ---- Truth and setup (for tests, grading, and plots only) ----
@@ -229,11 +221,11 @@ class MazeSim:
         distance = float(np.hypot(*push))
         direction = push / distance
         center = np.array([box.x, box.y])
-        contact = contact_point(body, box.polygon(), center - direction * BOX_SIZE / 2)
+        contact = contact_point(body, box.polygon(), center - direction * settings.BOX_SIZE / 2)
         offset = cross(direction, contact - center)  # sideways distance from the center line
-        turn = -SPIN * offset * distance / (BOX_SIZE / 2) ** 2
+        turn = -SPIN * offset * distance / (settings.BOX_SIZE / 2) ** 2
         turn += self.rng.normal(0, ROTATION_NOISE * math.sqrt(distance / 0.10))
-        return Box(box.name, box.x + push[0], box.y + push[1], box.psi + turn, box.tags)
+        return replace(box, x=box.x + push[0], y=box.y + push[1], psi=box.psi + turn)
 
     def _sensors(self):
         if self.time >= self._next_amcl:
@@ -243,13 +235,13 @@ class MazeSim:
         if self.time >= self._next_image:
             self._next_image += 1.0 / CAMERA_RATE
             self.last_image = self._take_image()
-            self._unread.extend(self.last_image)
 
     def _take_image(self):
         if abs(self.w) > BLUR_TURN_RATE:
             return []
         r = self.robot
-        camera = np.array([r.x + CAMERA_X * math.cos(r.theta), r.y + CAMERA_X * math.sin(r.theta)])
+        camera = np.array([r.x + settings.CAMERA_X * math.cos(r.theta),
+                           r.y + settings.CAMERA_X * math.sin(r.theta)])
         believed = self.amcl_pose()  # our code only knows where the robot is through AMCL
         obstacles = self.walls + [b.polygon() for b in self.boxes.values()]
         seen = []
@@ -276,9 +268,12 @@ class MazeSim:
         # The tag relative to the robot, as the camera sees it, with noise.
         forward = c * dx + s * dy + self.rng.normal(0, TAG_XY_STD * distance)
         left = -s * dx + c * dy + self.rng.normal(0, TAG_XY_STD * distance)
-        yaw = facing - r.theta + self.rng.normal(0, TAG_YAW_STD * (1 + 2 * math.cos(view)))
+        yaw = wrap(facing - r.theta + self.rng.normal(0, TAG_YAW_STD * (1 + 2 * math.cos(view))))
+        self._unread_camera.append(CameraTag(tag, forward, left, yaw, self.time))
         # Moved into the map frame using the pose our code believes (AMCL), like TF does.
         c, s = math.cos(believed.theta), math.sin(believed.theta)
-        return TagDetection(tag, believed.x + c * forward - s * left,
-                            believed.y + s * forward + c * left,
-                            wrap(believed.theta + yaw), self.time)
+        detection = TagDetection(tag, believed.x + c * forward - s * left,
+                                 believed.y + s * forward + c * left,
+                                 wrap(believed.theta + yaw), self.time)
+        self._unread.append(detection)
+        return detection

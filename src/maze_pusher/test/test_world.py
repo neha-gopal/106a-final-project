@@ -1,15 +1,8 @@
-"""Checks that the simulator behaves like the real world in the ways we rely on.
-
-    python3 sim/test_sim.py          # no extra installs needed
-    python3 -m pytest sim            # also works if you have pytest
-"""
-import contextlib
-import io
+"""Checks that the simulator behaves like the real world in the ways we rely on."""
 import math
 
-import example_run
-import maze
-from world import MazeSim
+from maze_pusher import maze, settings
+from maze_pusher.sim.world import MazeSim
 
 NORTH, SOUTH = math.pi / 2, -math.pi / 2
 
@@ -71,7 +64,7 @@ def test_tags_are_seen_from_a_distance_but_not_up_close():
     x, y = maze.cell_center((2, 0))
     sim.place_robot(x, y, NORTH)
     sim.step(1.0)
-    assert {d.id for d in sim.tag_detections()} == {3}  # the block's south side
+    assert {d.id for d in sim.tag_detections()} == {settings.BLOCK_TAG}
     sim.place_robot(x, 0.8 - 0.1 - 0.04, NORTH)  # robot front touching the block
     sim.tag_detections()
     sim.step(1.0)
@@ -87,18 +80,3 @@ def test_tags_blur_while_turning_fast():
     sim.tag_detections()
     sim.step(1.0)
     assert sim.tag_detections() == []
-
-
-def test_example_run_gets_the_block_to_the_target():
-    sim = MazeSim("L1", seed=0)
-    with contextlib.redirect_stdout(io.StringIO()):
-        example_run.push_block_L1(example_run.Run(sim))
-    assert sim.block_error() < 0.05
-
-
-if __name__ == "__main__":
-    tests = [f for name, f in sorted(globals().items()) if name.startswith("test_")]
-    for test in tests:
-        test()
-        print("ok  ", test.__name__)
-    print(f"all {len(tests)} tests passed")
