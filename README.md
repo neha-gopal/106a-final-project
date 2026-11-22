@@ -19,6 +19,12 @@ source install/setup.bash
 
 The whole repo is a ROS 2 workspace. The packages live in `src/`, and you run `colcon build` from the top folder. You don't need ROS for the plain Python parts, like the planner. You can test those on any laptop with `python3 -m pytest src/maze_pusher/test`.
 
+No robot handy? The [simulator](sim/README.md) runs on any laptop with Python. Try driving the TurtleBot through the maze yourself:
+
+```bash
+python3 sim/teleop.py L2
+```
+
 ## What's where
 
 | Folder | What's in it |
@@ -28,6 +34,7 @@ The whole repo is a ROS 2 workspace. The packages live in `src/`, and you run `c
 | [src/plannedcntrl/](src/plannedcntrl/) | Our Lab 8 point-offset controller. We reuse it as the inner loop for drives. |
 | [src/turtlebot_controller/](src/turtlebot_controller/) | Our Lab 4 launch files: `tag_launch.py` (camera transform and tag detector) and `slam_launch.py` (making the map). |
 | [src/ros2_aruco/](src/ros2_aruco/) | The staff ArUco tag detector from Lab 4. We don't edit it. |
+| [sim/](sim/README.md) | A 2D TurtleBot simulator of our maze: pushing, odometry slip, AMCL error, tag detections. No ROS needed. |
 | [hardware/](hardware/) | Printable ArUco tags (50 mm and 150 mm) and the camera calibration checkerboard. |
 | [results/](results/) | Run logs, push-error tables, and plots. Videos and rosbags go in the team Drive folder instead. |
 
