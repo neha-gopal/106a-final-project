@@ -1,0 +1,302 @@
+% ============================================================
+% ME/EECS C106A Final Project -- PROJECT PLAN (maze box pusher)
+% Compile:  tectonic project_plan.tex
+% "Maze Pusher" is a working name.
+% Sample-maze results (Sections 4, 9, 10) were checked with two
+% independent grid searches (walk cost 1, push cost 1--5 per cell).
+% ============================================================
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=0.75in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage[table]{xcolor}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
+\usepackage[colorlinks=true,allcolors=blue]{hyperref}
+\setlength\parindent{0pt}
+\setlength\parskip{6pt}
+\setlength\emergencystretch{3em}
+
+\definecolor{ours}{HTML}{E3F4E1}
+\definecolor{shelf}{HTML}{ECECEC}
+
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+% --- sample maze drawing (cell units) ---
+\newcommand{\mazebase}{%
+  \fill[green!20] (2,4) rectangle (3,5);
+  \draw[gray!35, very thin] (0,0) grid (5,5);
+  \draw[line width=1.6pt] (0,0) rectangle (5,5);
+  \draw[line width=1.6pt] (0,2) -- (2,2) (3,2) -- (5,2) (2,2) -- (2,3) (3,2) -- (3,3) (4,4) -- (4,5);
+  \fill[gray!70] (0.25,0.28) -- (0.78,0.5) -- (0.25,0.72) -- cycle;
+}
+\newcommand{\blk}[2]{\fill[black!80] (#1+0.2,#2+0.2) rectangle (#1+0.8,#2+0.8);
+  \node[white, font=\tiny\bfseries] at (#1+0.5,#2+0.5) {B};}
+\newcommand{\obs}[2]{\fill[orange!75] (#1+0.2,#2+0.2) rectangle (#1+0.8,#2+0.8);
+  \node[black, font=\tiny\bfseries] at (#1+0.5,#2+0.5) {O};}
+\tikzset{bpath/.style={red!75!black, line width=1.1pt, -{Stealth[length=1.8mm]}},
+         opath/.style={orange!85!black, line width=1.1pt, -{Stealth[length=1.8mm]}}}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Maze Pusher: Final Project Plan}\\[4pt]
+EECS/ME C106A \quad$\cdot$\quad working name \quad$\cdot$\quad v2, November 12, 2026
+\end{center}
+
+\section{The project in one paragraph}
+A TurtleBot starts in the corner of a small cardboard maze. Somewhere in the maze sits a box, the \emph{block}, and a taped square marks where the block has to end up. The robot can only push, never pull. During a run the robot localizes itself in a map made ahead of time, finds the boxes with its camera, plans a sequence of one-cell pushes, and carries them out, driving around the block whenever it has to push from a different side. In the harder layouts a second box, the \emph{obstacle}, is in the way, and the planner decides where to shove it so it never blocks a later move. If no sequence of pushes can work, the robot says so without pushing anything. Our GSI notes say a floor robot may not need a live demo (we confirm this at Check-In 1), so we plan around uncut videos and measured success rates in the presentation and on the website.
+
+\section{Why this is more than Labs 4 and 8}
+The stack in our first notes (Cartographer map, AMCL, Nav2, find an object with the camera, plan around it) is Lab 4 plus Lab 8. Lab 4 already built a Cartographer map, localized with AMCL, and drove to an ArUco tag with Nav2; Lab 8 found a cone and drove around it. In both labs the robot avoids things. In this project the robot has to \emph{move} a thing to a goal using only pushes, so it must plan where the block goes \emph{and} where it has to stand to push it there, and a push in the wrong direction can't be undone. That is the new technical work, and the presentation should lead with it.
+
+{\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\linewidth}{@{}L{2.4cm} Y Y@{}}
+\toprule
+ & \textbf{Labs 4 and 8} & \textbf{This project} \\
+\midrule
+Goal & Reach a goal pose without touching anything. & Get the block onto the target cell by pushing only. \\
+Perception & Lab 4: tag pose in the map frame. Lab 8: cone depth from YOLO mask area. & Box pose from tags, converted to a box center and a maze cell. \\
+Planning & Nav2's planner (Lab 4); Lab 8's simple planner inserts \texttt{push\_clear} waypoints to bend a straight line around a cone. & Our own search over box positions and push directions, including walking around a box and moving an obstacle first. \\
+Contact & None. & The whole task is contact, and the block can't be seen while it's being pushed. \\
+Control & One loop: track the robot's path. & Two loops: path tracking inside each move, plus a check of the box after each push that continues, tops up, or replans. \\
+Recovery & Nav2's built-in recovery behaviors. & Re-measure after every push and replan from where the boxes really are. \\
+\bottomrule
+\end{tabularx}
+}
+
+\section{What we write and what we reuse}
+The guidelines say projects that chain together off-the-shelf modules are not very interesting to the staff, so off-the-shelf parts earn little design credit. We use them only for mapping, localization, and tag detection, which the project doesn't claim as its own work.
+
+{\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\linewidth}{@{}L{4.4cm} L{3.4cm} Y@{}}
+\toprule
+\textbf{Part} & \textbf{Source} & \textbf{Notes} \\
+\midrule
+\rowcolor{shelf} Maze map & Cartographer, once & Built before any runs and saved, as in Lab 4. \\
+\rowcolor{shelf} Robot localization & AMCL & Robot pose in the map frame (Section 5). \\
+\rowcolor{shelf} Tag detection and frames & \texttt{ros2\_aruco}, TF & The Lab 4 launch file and frame chain. \\
+\rowcolor{ours} Push planner & Ours & The core design piece (Section 6). \\
+\rowcolor{ours} Driving between pushes & Ours, Lab 8 code & Our grid path, driven with our Lab 8 controller. Nav2 is a backup only. \\
+\rowcolor{ours} Push controller & Ours & Two-loop design (Section 7). \\
+\rowcolor{ours} Box estimator & Ours & Tag to box center to maze cell, averaged over about 10 fresh detections (Section 5). \\
+\rowcolor{ours} State machine & Ours & Runs the task and handles failures (Section 8). \\
+\rowcolor{ours} Evaluation tools & Ours & Logs every push; plots errors and success rates (Section 9). \\
+\bottomrule
+\end{tabularx}
+}
+
+Code we can start from: Lab 4's \texttt{tag\_launch.py}, Cartographer launch file, and AMCL seeding in \texttt{nav\_client.py}; Lab 8's point-offset control loop; and \texttt{hw6} \texttt{euler\_step}, which integrates a pose under a body velocity, so setting that velocity to forward speed $v$ and turn rate $\omega$ gives a TurtleBot simulator for tuning gains off the robot.
+
+\section{The maze, the boxes, and the robot}
+The floor is a grid of square cells, 40 cm on a side. The size comes from the robot. When the TurtleBot turns in place about the point midway between its wheels (the \texttt{base\_link} origin), its body and camera sweep a circle roughly 26--28 cm across, so a 40 cm cell leaves about 6 cm on each side for localization error. Don't shrink the cells: at 35 cm a turn leaves only about 3.5 cm a side, no more than AMCL's error. If floor space is short, find a bigger space (GSI question 3) instead. Confirm the sweep once the camera is measured (below).
+
+The sample maze below is 5 by 5 cells (2 m by 2 m): a bottom room, a top room, and a one-cell corridor between them, with the target in the top room directly above the corridor. Columns are numbered 0--4 from west to east and rows 0--4 from south to north, so the start is cell (0,0) and the target is (2,4). The corridor is what makes planning necessary: for a block in the bottom room, the only way to the target is to be pushed north up the corridor from below, so the robot first has to line it up underneath. The short wall in the top-right corner is optional; it gives the map one more distinct feature, and no layout depends on it. Keep this one maze for every test and change only where the boxes go, so one saved map serves the whole project. Mark every wall's position with floor tape so the maze can be rebuilt identically each session, and build the walls as panels that fold flat, so the maze can also go up in the lab if staff want a live demo after all.
+
+\begin{center}
+\begin{tikzpicture}[x=0.62cm, y=0.62cm]
+\begin{scope}
+  \mazebase
+  \foreach \i in {0,...,4} {\node[font=\tiny, gray] at (\i+0.5,-0.3) {\i}; \node[font=\tiny, gray] at (-0.3,\i+0.5) {\i};}
+  \draw[bpath] (2.5,2.5) -- (2.5,4.5); \blk{2}{2}
+  \node[font=\footnotesize, align=center] at (2.5,-1.0) {L1: 2 pushes};
+\end{scope}
+\begin{scope}[xshift=4.1cm]
+  \mazebase
+  \draw[bpath] (1.5,1.5) -- (2.5,1.5) -- (2.5,4.5); \blk{1}{1}
+  \node[font=\footnotesize, align=center] at (2.5,-1.0) {L2: 4 pushes};
+\end{scope}
+\begin{scope}[xshift=8.2cm]
+  \mazebase
+  \draw[opath] (2.5,0.5) -- (3.5,0.5); \obs{2}{0}
+  \draw[bpath] (1.5,1.5) -- (2.5,1.5) -- (2.5,4.5); \blk{1}{1}
+  \node[font=\footnotesize, align=center] at (2.5,-1.0) {L3: 5 pushes};
+\end{scope}
+\begin{scope}[xshift=12.3cm]
+  \mazebase
+  \blk{2}{0}
+  \node[font=\footnotesize, align=center] at (2.5,-1.0) {L4: unsolvable};
+\end{scope}
+\end{tikzpicture}
+
+{\small Thick lines are walls, the shaded cell is the target, the gray triangle is the robot at the start facing east,\\ B is the block and O the obstacle. Arrows show where each box should go.}
+\end{center}
+
+Every wall must be taller than the LiDAR's scan plane, which sits about 18 cm above the floor on the TurtleBot3 Burger, or AMCL won't see it. Make walls at least 25 cm tall. That is about 11 m of cardboard for the sample maze.
+
+The box design depends on where the camera sits, and the boxes have to be ordered before robot booking opens. So measure the camera now, with a ruler on a TurtleBot during lab (it can be switched off). Lab 4's camera transform puts the camera 11.5 cm ahead of \texttt{base\_link}, but the front of the Burger's body is only about 4 cm ahead of it, so the camera probably sticks out past the body. That transform also lists the camera's height as zero, so treat it as a placeholder: measure the camera's real position, height, and downward tilt, because every box position depends on them. In Lab 4's transform the camera frame is an \emph{optical} frame ($z$ pointing forward out of the lens), so a camera tilted down by an angle $t$ goes in \texttt{-{}-roll} as $-(1.5708 + t)$ in radians, with \texttt{-{}-pitch} left at 0 and \texttt{-{}-yaw} at $-1.5708$; putting $t$ in \texttt{-{}-pitch} only spins the image. Measure \texttt{-{}-x} and \texttt{-{}-z} from \texttt{base\_link}, which sits about 1 cm above the floor. A box must only ever touch the body, never the camera.
+
+{\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\linewidth}{@{}L{4.6cm} Y@{}}
+\toprule
+\textbf{If the camera\ldots} & \textbf{Build this box} \\
+\midrule
+does not stick out past the body & \textbf{Tall box}, about 20 by 20 cm and 25 cm high, with tags centered at camera height. The LiDAR can also see it. \\
+sticks out past the body & \textbf{Low box}, about 20 by 20 cm, with its top at least 2 cm below the camera's lowest point, so the camera passes over it during a push. \\
+\bottomrule
+\end{tabularx}
+}
+
+Either way, each box carries an ArUco tag centered on each of its four sides, and every tag is the same size, because the detector takes a single marker size. For the tall box use the course's 150 mm set (the size Lab 4 used, IDs 0--16); for the low box use the 50 mm set (IDs 1--11) or print the tags larger, as large as the face allows. Set the detector's marker size to the width of the black square, since a wrong size scales every distance wrong. Print on white paper and cut with a white border about one tag-square wide, since the detector finds the tag by the contrast around its black edge. The block uses one set of IDs and the obstacle another.
+
+Put a few hundred grams of weight spread flat across the bottom of each box (start with 0.2--0.3 kg) so it presses evenly on the floor; pushing through its center is what keeps it square. Keep it light, because a 1 kg Burger's wheels slip at only about 2--3 N of push. In the first session, measure the force to slide the box with a luggage scale, and check for wheel slip by comparing the odometry push distance with the tape. Nothing is attached to the robot.
+
+\section{Sensing}
+The robot's pose comes from AMCL, which matches LiDAR scans against the saved map. Start it on its own with Nav2's localization launch (map server plus AMCL, with the same TurtleBot3 parameter file Lab 4's launch used), so that nothing else publishes velocity commands, and stop Cartographer first, since both publish the map-to-odom transform. Seed AMCL with the start pose at the start of every run, as Lab 4's \texttt{nav\_client.py} does. Make the map with both boxes out of the maze and the robot starting at the center of cell (0,0) facing east. Cartographer puts the map frame's origin close to where the robot started (at its tracking frame, which on the TurtleBot3 setup is the IMU, about 3 cm behind \texttt{base\_link}), so the map lines up roughly with the grid. Check this once in RViz by laying the grid over the saved map, and store the measured offset and angle in the maze file; even a 1$^\circ$ error moves the far cells by a few centimeters. After correcting a point $(x, y)$ in meters by that offset and angle, it lies in cell $(\mathrm{round}(x/0.4),\ \mathrm{round}(y/0.4))$.
+
+A box's position comes from its tags. The detector gives each tag's pose, and Lab 4's frame chain (map, odom, \texttt{base\_footprint}, \texttt{base\_link}, camera, tag) puts it in the map frame. A tag frame's $z$ axis points out of the tag toward the camera. Flatten that axis onto the floor: its direction gives the box's rotation $\psi$ about the vertical, taken within $\pm 45^\circ$ because the box looks the same from all four sides, and the box center is 10 cm from the tag's center along it, away from the camera. Rounding the box center gives its cell. Two cautions. First, a tag seen nearly head-on has a wobbly pose; flattening removes the up-and-down part, but the side-to-side part stays, so average about 10 detections and use the largest tag the face allows. Second, TF keeps a tag's last transform for several seconds after the tag leaves view, so count only detections stamped after the robot started backing up (Lab 4's staleness check), each looked up at its own timestamp. An older transform is the box before the push, and trusting it would make the robot think the box never moved.
+
+Each layout in the maze file lists which tag IDs are in play. At the start of a run the robot turns in place at the start cell in 45$^\circ$ steps, pausing about 1 s at each heading to collect fresh detections (a continuous spin blurs the tags). If a box is still missing, it drives to the lookout cell (2,0), if free, and looks up the corridor; if one is still missing, it steps to (2,1), if free, and looks again. Tags read reliably out to about a meter (check this in the first session). From then on the planner uses each box's last measured cell.
+
+While a box is being pushed, it can't be seen: a tag pressed against the robot is far too close for the camera, and a low box is underneath it. Instead of fighting that, every push is short. The robot pushes the box one cell, backs straight up, re-measures the box, and only then decides the next move. It backs up at least to the center of the cell the box just left, and farther if the tag isn't fully in view yet, but never past where the push started; that whole stretch is free, because the robot just drove through it. Backing up uses a simple heading hold, with $v$ a small negative constant and $\omega = k_\theta\,\mathrm{wrap}(\theta_0 - \theta)$. Here $\theta$ is the robot's heading in the odom frame, $\theta_0$ its heading when the back-up began, $k_\theta$ a heading gain, and $\mathrm{wrap}$ maps an angle into $\pm 180^\circ$; use one shared $\mathrm{wrap}$ helper for every angle error, because after a west push the heading sits near $\pm 180^\circ$, where an unwrapped difference reads as a full turn. The point-offset law of Section 7 is not used here, because it is unstable when driving backward. This scheme also solves the worry in our notes about losing track of the block when contact breaks, because the robot never relies on contact to know where the block is.
+
+\section{Push planner}
+The planner works on the grid, not on the map image. A state is the robot's cell plus the cell of each box. From any state the robot can try a move north, east, south, or west. If the next cell is empty and no wall is in the way, the robot walks there. If the next cell holds a box, the move is a push: it is allowed only when the cell beyond the box is empty with no wall in between, and afterward the box sits in that cell and the robot sits where the box was. This is the same rule as the box-pushing puzzle game Sokoban, which is useful when looking for references.
+
+Search the states with A*. A walk costs 1 per cell and a push costs 3 per cell, because pushes are slow and are where errors happen; the test-table results in Section 9 come out the same for any push cost from 1 to 5. The heuristic is the push cost times the block's row distance plus column distance to the target. Only a push of the block changes that distance, by one cell per push, so the block needs at least that many pushes, and the heuristic never overestimates. With one block, one obstacle, and 25 cells there are fewer than 14{,}000 states, so the search explores all of them in well under a second. If it runs out of states without reaching the goal, the layout is unsolvable. An optional speed-up, not needed at this size, is to never push the block into a corner cell other than the target, since a box in a corner can never be pushed out; that rule applies only to the block, and a corner is actually a good place to park the obstacle.
+
+Because the obstacle is just another box in the state, the search decides by itself when to move it and where to park it. The plan comes out as a list of moves. Consecutive walks are grouped into one drive between pushes, and each push is carried out and checked on its own. When several walking routes tie, prefer the one with the fewest turns; push counts don't change. The planner also publishes its current plan as RViz markers for the videos.
+
+\section{Driving and pushing}
+Every motion is one of three pieces: a turn in place, a straight forward move, and the straight back-up from Section 5. The robot only ever turns at cell centers. A drive between pushes starts by driving forward along the last push line to the center of the robot's planner cell (the cell the box just left; at the start of a run, the start cell), since the back-up always ends at or behind it. It then follows the planner's walk moves from cell center to cell center, turning in place to face each straight stretch, and ends with a turn to face the next push. If the next move is another push in the same direction, there is no drive: the push starts from wherever the back-up ended. Turning first matters because point-offset control steers a point ahead of the robot, not the robot itself, so starting a move far off-heading makes the body swing out sideways by up to about $l$, and the cells leave only about 6 cm of margin. A turn in place uses $\omega = k_\theta\,\mathrm{wrap}(\theta_d - \theta)$, where $\theta_d$ is the desired heading. As in Lab 8, the controller tracks in the odom frame using wheel odometry, which is smooth. Each move is planned in the map frame and converted to the odom frame once, at its start, so AMCL's small corrections can't jerk the controller; the next move picks them up.
+
+A push is a straight forward move along the line from the box's measured center to the center of the next cell, so a small sideways error is steered out instead of carried along; with the box a couple of centimeters off, the line is only a few degrees off the grid. Check in the first session that this doesn't turn the box; if it does, push parallel to the grid through the measured center instead. Because the robot can push further but never pull back, every push aims to leave the box about 2 cm short of the cell's center. With the body front about 4 cm ahead of \texttt{base\_link} and a box 20 cm deep, that is when \texttt{base\_link} is 16 cm short of the center of the box's new cell. Because the tracked point $p$ below sits a distance $l$ ahead of \texttt{base\_link}, every move's desired path for $p$ ends $l$ past the point where \texttt{base\_link} should stop.
+
+\textbf{Inner loop} (about 10 Hz, during every forward move): the Lab 8 point-offset law. Let $(x, y)$ be the \texttt{base\_link} position in the odom frame and $\theta$ the heading, and track the point $p$ a distance $l$ ahead of it:
+\[
+p = \begin{bmatrix} x + l\cos\theta \\ y + l\sin\theta \end{bmatrix},
+\qquad
+\begin{bmatrix} v \\ \omega \end{bmatrix} = A(\theta)^{-1}\bigl(\dot p_d + k\,(p_d - p)\bigr),
+\qquad
+A(\theta) = \begin{bmatrix} \cos\theta & -l\sin\theta \\ \sin\theta & l\cos\theta \end{bmatrix}.
+\]
+Here $v$ and $\omega$ are the forward speed and turn rate sent to the robot, $p_d$ is the desired point moving along the path, and $k$ is a single gain for both directions (Lab 8 writes it as $K = \mathrm{diag}(k_1, k_2)$; use $k_1 = k_2 = k$). The matrix $A(\theta)$ maps $(v, \omega)$ to the velocity of $p$, so $\dot p = A(\theta)\,[v\ \ \omega]^\top$. Substituting the control law gives $\dot p = \dot p_d + k(p_d - p)$, which means the tracking error $e = p_d - p$ obeys $\dot e = -ke$: each component shrinks like $e^{-kt}$. With $k = 2\ \text{s}^{-1}$ an error halves in about 0.35 s. This governs only the point $p$; the heading is left free and settles only because $p$ leads the robot, which is why driving backward with this law makes the body swing around $p$. The limit is speed. Pushes run at about 0.08 m/s, and a 3 cm sideways error with $k = 2$ already asks for a 0.06 m/s sideways correction, almost as fast as the push itself, so much larger gains make the robot swerve. Start with $l = 0.10$ m and $k$ between 1 and 2, and tune $l$ and $k$ together in the simulator, then on the robot; the sideways correction comes from turning, roughly $\omega \approx k\,e_{\text{side}}/l$, so a smaller $l$ means sharper heading swings with the box on the front. Choosing gains from the error dynamics instead of by trial and error is worth a slide.
+
+\textbf{Outer loop} (once per push, in CHECK): after backing up, the robot measures the box it just pushed: its center $b$ and rotation $\psi$.
+\begin{enumerate}[nosep]
+  \item If the box is in the cell the plan expected, continue the plan; the next push aims from the measured $b$, as above. Before the push direction changes, and when the block reaches the target cell, a shortfall bigger than the measurement noise first gets a short top-up push in the same direction.
+  \item If the box is in a different cell, or wasn't seen, replan from the measured state.
+  \item If the box is turned by more than about 15$^\circ$, the next push, a flat front on its face, usually turns it back flush; if it is still turned that much after that push, stop the run and log a failure.
+  \item The run is done when the block's center is within 5 cm of the target cell's center.
+\end{enumerate}
+A \emph{correction} is a top-up push or a replan; Section 9 counts them. The thresholds are starting values. The measured $b$ includes AMCL's error and any camera-transform error, not just tag jitter, so in the first session place the box on 3--4 taped cell centers, drive up to it from different cells, and compare $b$ and $\psi$ with a ruler. Set the noise thresholds just above that spread. If $b$ is off by more than about 2--3 cm, tune AMCL in a copy of its parameter file (for example, let it update more often by lowering \texttt{update\_min\_d}) before trusting the 5 cm checks.
+
+\section{State machine}
+One node runs the whole task. Every problem leads either to a re-measure and replan or to a logged stop, never to a guess. PLAN is the hub: it replans from each box's last measured cell, and if the box just pushed wasn't seen, it first sends the robot to FIND\_BOXES, which searches from the robot's current cell center as in Section 5. If a box still can't be found after two searches, or the block stays turned after the push that should have squared it, the run ends in FAILED. If a drive or push takes far longer than it should, it stops and goes to CHECK (not drawn).
+
+\begin{center}
+\begin{tikzpicture}[
+  st/.style={draw, rounded corners, fill=ours, minimum height=0.75cm, inner sep=4pt, font=\footnotesize\ttfamily},
+  fin/.style={st, fill=shelf},
+  ar/.style={-{Stealth[length=2mm]}, thick},
+  lb/.style={font=\scriptsize, fill=white, inner sep=1pt}]
+\node[st] (loc) at (0,0) {LOCALIZE};
+\node[st] (find) at (3.2,0) {FIND\_BOXES};
+\node[st] (plan) at (6.7,0) {PLAN};
+\node[fin] (uns) at (10.8,0.8) {UNSOLVABLE};
+\node[fin] (fail) at (11.2,-0.9) {FAILED};
+\node[st] (go) at (1.3,-2.7) {DRIVE\_TO\_PUSH};
+\node[st] (push) at (5.0,-2.7) {PUSH};
+\node[st] (chk) at (8.0,-2.7) {CHECK};
+\node[fin] (done) at (11.0,-2.7) {DONE};
+\draw[ar] (loc) -- (find);
+\draw[ar] (find) -- (plan);
+\draw[ar] (plan.north) to[bend right=25] node[lb, above] {box position unknown} (find.north);
+\draw[ar] (plan) -- node[lb, above, sloped] {no plan} (uns);
+\draw[ar] (plan) -- node[lb, below, sloped, pos=0.42] {box lost or stays turned} (fail);
+\draw[ar] (plan) -- node[lb, above left] {plan ready} (go);
+\draw[ar] (go) -- (push);
+\draw[ar] (push) -- node[lb, above] {back up} (chk);
+\draw[ar] (chk) -- node[lb, above] {block on target} (done);
+\draw[ar] (chk) -- node[lb, right] {anything off: replan} (plan);
+\draw[ar] (chk.south) to[bend left=22] node[lb, below] {as planned: next push or top-up} (go.south);
+\end{tikzpicture}
+\end{center}
+
+\section{Tests and evaluation}
+The Implementation score asks whether we tested the system and how reliable it is. Whether or not we demo live, one run proves little, so numbers are our main evidence: every push is logged (planned cell, measured center, measured rotation, time). The planner column below is also the planner's test suite: it should produce exactly these push counts before the robot is ever involved. The bars are for the target tier (Section 10).
+
+{\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\linewidth}{@{}L{1.2cm} L{4.6cm} Y L{2.3cm}@{}}
+\toprule
+\textbf{Layout} & \textbf{Setup} & \textbf{Planner should find} & \textbf{Target bar} \\
+\midrule
+L1 & Block in the corridor, cell (2,2). & 2 pushes north. & 9/10 \\
+L2 & Block in the bottom room, cell (1,1). & 1 push east, walk around below it, 3 pushes north (4 pushes). & 8/10 \\
+L3 & L2 plus the obstacle at (2,0), right where the robot must stand to push north. & 1 push east on the block; step south and push the obstacle east to (3,0), which leaves the robot right below the block; 3 pushes north (5 pushes). With the obstacle treated as a wall, no plan exists. & 7/10 \\
+L4 & Block against the bottom wall at (2,0). & Unsolvable: the robot can never get south of a box against the bottom wall, so it can only slide along that wall and never be pushed north. & 10/10, no push made \\
+Nudge & Run L2; while the robot backs up after the first push, before it re-measures, slide the block one cell east, to (3,1). & Replan: 1 push west from the east side, then 3 pushes north. & 7/10 \\
+\bottomrule
+\end{tabularx}
+}
+
+A run passes when the block's center ends within 5 cm of the target cell's center, measured with a ruler against the floor tape rather than with the robot's own estimate. Run each layout 10 times with the final code. Every such run counts, pass or fail, including runs from earlier sessions made with the final code; report passes over attempts. Also report the error and rotation after each push, the final block error, and how many corrections each run needed. The video for each layout should be one uncut run with RViz's view of the current plan inset in a corner, so viewers can see the robot reasoning rather than replaying a script. Keep rosbags of every run so failures can be explained.
+
+\section{Tiers}
+\textbf{MVP (a safe B+):} L1 9/10, L2 7/10, and L4 10/10, with our own planner and our own drives. \textbf{Target (A$-$ to A):} the full Section 9 table, including L3 and the nudge test. \textbf{Stretch:} a harder obstacle layout (block at (1,1), obstacle at (2,3) just below the target, so the robot must push the obstacle into the target cell and then off to the side; 6 pushes with push cost 3), boxes placed by a volunteer anywhere in the bottom room or the corridor, and a LiDAR cross-check of box cells if the boxes are tall.
+
+\section{Timeline}
+Robot booking opens only after the last lab module, and a team can have at most 3 future hours booked (going over costs the whole team a letter grade), so one person does all the booking, in 3-hour sessions, booking the next as soon as one ends. Plan for five sessions, about 15 robot-hours, and do everything else off the robot.
+
+{\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\linewidth}{@{}L{2.7cm} Y L{3.9cm}@{}}
+\toprule
+\textbf{When} & \textbf{Work} & \textbf{Done means} \\
+\midrule
+11/12--11/20 \newline (MT2 Mon 11/16; Check-In 1) & Off the robot: planner and its tests (Section 9 table); box estimator, unit-tested on fake tag poses; maze file format; state machine with fake sensor messages; controller tuned in the \texttt{hw6} simulator. Measure the camera during lab and choose the box. Submit the ESG purchase form by Tue 11/17 (11/20 noon is the hard cutoff, and ESG still has to order and ship): two boxes, weights, floor tape. Cardboard and printed tags are free. Cut and tape the wall panels. & Check-In 1 (book the 15--30 min GSI slot early in the week): short slides on the plan, the planner solving every layout, and the camera measurement; box chosen; order submitted. \\
+Session 1 & Set up the maze before the slot starts. Make the map with the boxes out; check grid alignment. Put the measured camera values in the static transform and check that \texttt{tf2\_echo camera ar\_marker\_N} matches a tape measure at 30, 50, and 100 cm (if the image blurs while the camera refocuses, turn autofocus off with \texttt{v4l2-ctl}). Find the tag read range, how far the back-up goes before a tag is fully in view, and the spread of $b$ and $\psi$ at taped cells; 20 test pushes. If the ordered boxes haven't arrived, use a taped cardboard box weighted with books (no liquids: the guidelines ban them with class hardware). & Saved map, measurements, push error numbers. \\
+Session 2 & Drives and the estimator on the robot; L1 end to end. & L1 works. \\
+Session 3 & L2 and L4; tune the outer loop. & Check-In 2 (week of 11/30): video of the furthest layout working, planner test results, push-test numbers. \\
+Session 4 \newline (MT3 Wed 12/2) & L3 and the nudge test. & All layouts work. \\
+Session 5 \newline (by Wed 12/9) & Finish the 10 logged runs per layout with the final code; final uncut videos; slides. & Results table and videos. \\
+Thu 12/10--Fri 12/11 & Presentation: 10 minutes plus 3 minutes of questions. & \\
+Fri 12/18 & Website with videos and results. & \\
+\bottomrule
+\end{tabularx}
+}
+
+If booking opens by about 11/21, aim for Session 1 on Mon 11/23, Session 2 on Tue 11/24, Session 3 on Mon 11/30, Session 4 on Thu 12/3, and Session 5 on Mon--Tue 12/7--8. Thanksgiving break (Wed 11/25 non-instructional, Thu--Fri 11/26--27 holidays) falls in this window, so expect few bookings after Tue 11/24. If Session 1 hasn't happened by Tue 11/24, switch to the late plan right away: merge Sessions 2 and 3, move the nudge test to the stretch tier, and keep Session 5 for evaluation no matter what, since it produces the evidence for the Implementation score. A Burger battery lasts about two hours with the camera running, so if a charged spare is available, swap it in partway through a session; if not, fit each session's robot work into one charge.
+
+\section{Roles}
+{\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\linewidth}{@{}L{3.4cm} Y L{2.6cm}@{}}
+\toprule
+\textbf{Role} & \textbf{Owns} & \textbf{Owner} \\
+\midrule
+Perception & Camera transform, tags, box center and cell, the search for boxes, grid alignment. & \\
+Planner & A* over states, unsolvable detection, replanning, planner tests, RViz plan markers. & \\
+Motion & Turns, drives, pushes, back-ups, gains, top-ups. & \\
+Integration & State machine, launch files, maze build, map, AMCL, booking. & \\
+Evaluation and story & Logging, plots, videos, slides, website. & \\
+\bottomrule
+\end{tabularx}
+}
+
+\section{Questions for the GSI}
+Questions 3 and 4 decide this week's plans, so ask them on Ed now; keep the rest for the Check-In 1 meeting.
+\begin{enumerate}[nosep]
+  \item Our drives reuse our Lab 8 controller as the inner loop, while the push planner, push controller, and box estimator are new. Does that count as enough of our own work?
+  \item Can you confirm that uncut videos plus logged results replace a live demo for a floor robot?
+  \item Can we build the 2 m by 2 m maze in the hallway outside the lab (needs Valmik's OK), and leave tape marks between sessions?
+  \item When do the TurtleBot booking calendars open, and can we use a robot during open lab hours before then?
+  \item May we put ArUco tags on our own boxes? Nothing would be attached to the robot.
+  \item Are spare charged Burger batteries available during booked sessions?
+\end{enumerate}
+
+\section{Where this lands on the rubric}
+On the ideas-doc scale (each factor scored 1--5; total 13--15 is an A, 11--12 an A$-$, 9--10 a B+; our estimate, not the staff's), the target tier scores Scope 4, Design 4 to 5, and Implementation 4, for 12 or 13 out of 15, which is A$-$ to A. Scope comes from combining map localization and tag sensing, two levels of planning, and contact actuation. Design comes from the push-only search with a proven heuristic and unsolvable detection, the two-loop controller with gains chosen from the error dynamics, and the re-measure-after-every-push estimator; whether it lands at 4 or 5 depends on how clearly the slides explain those ideas. Implementation comes from the 10-run results.
+
+Three things would each cost about a point (Design falling from 5 to 3 costs two). From 12, one of them leaves 11 (still A$-$) and two leave about 10 (B+). If the drives and pushes become Nav2 goals, the project is Lab 4 again and Design falls to 3. If the website shows one good video and no numbers, Implementation falls to 3. If the obstacle is just shoved aside by a fixed routine instead of planned for, the strongest part of the design story is gone.
+
+\end{document}
