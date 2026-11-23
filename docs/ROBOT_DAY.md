@@ -97,6 +97,8 @@ Open RViz (`rviz2`), set the fixed frame to `map`, and add a Map display (`/map`
 
 For the videos, record one uncut run per layout with RViz's view of the plan inset in a corner (plan Section 9).
 
+**Volunteer runs (stretch tier).** The robot never reads where the boxes are from the layout; it finds them itself. The layout name only tells it whether an obstacle is in play, and it names the log file. So for boxes placed by a volunteer, use `layout:=L2` for the block alone, or `layout:=L3` with the obstacle, and then rename the log. The robot will deliver the block or say UNSOLVABLE without pushing; both count as correct.
+
 ## If something goes wrong
 
 | What you see | Likely cause |

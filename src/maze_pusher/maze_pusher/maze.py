@@ -30,6 +30,9 @@ LAYOUTS = {
     "L2": {"block": (1, 1), "obstacle": None},
     "L3": {"block": (1, 1), "obstacle": (2, 0)},
     "L4": {"block": (2, 0), "obstacle": None},
+    # Stretch tier (plan Section 10): the obstacle sits just below the target,
+    # so the robot must push it up into the target cell and then off to the side.
+    "L5": {"block": (1, 1), "obstacle": (2, 3)},
     "empty": {"block": None, "obstacle": None},
 }
 

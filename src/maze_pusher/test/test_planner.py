@@ -46,6 +46,13 @@ def test_L3_has_no_plan_if_the_obstacle_were_a_wall():
         maze.WALL_EDGES -= walls
 
 
+def test_L5_clears_the_obstacle_out_of_the_target():
+    moves = plan(maze.START, *layout("L5"))
+    assert count_pushes(moves) == 6
+    assert pushes(moves)[:2] == [("obstacle", "N"), ("obstacle", "W")]  # up into the target, then off it
+    assert pushes(moves)[2:] == [("block", "E")] + [("block", "N")] * 3
+
+
 def test_walk_path_goes_around_boxes():
     path = walk_path((1, 1), (4, 1), occupied={(3, 1)})
     assert path is not None and len(path) == 5
