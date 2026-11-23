@@ -15,8 +15,8 @@ import os
 import time
 
 import rclpy
+from rclpy.signals import SignalHandlerOptions
 from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
-from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.time import Time
 from ros2_aruco_interfaces.msg import ArucoMarkers
@@ -38,6 +38,8 @@ class MissionNode(Node):
         self.declare_parameter("mode", "run")          # "run" or "measure"
         self.declare_parameter("log_dir", "~/maze_pusher_logs")
         self.layout = self.get_parameter("layout").value
+        if self.layout not in maze.LAYOUTS:
+            raise ValueError(f"unknown layout {self.layout!r}; use one of {', '.join(maze.LAYOUTS)}")
         self.mode = self.get_parameter("mode").value
         self.log_dir = os.path.expanduser(self.get_parameter("log_dir").value)
         has_obstacle = maze.LAYOUTS.get(self.layout, {}).get("obstacle") is not None
@@ -234,14 +236,21 @@ class MissionNode(Node):
 
 
 def main():
-    rclpy.init()
+    # Handle Ctrl-C ourselves. With rclpy's own handler, ROS shuts down before
+    # we can send the stop command below.
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = MissionNode()
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
-        pass
+        node.get_logger().info("stopped with Ctrl-C")
     finally:
-        node.cmd_pub.publish(Twist())  # never leave the robot driving
+        for _ in range(3):
+            node.cmd_pub.publish(Twist())  # never leave the robot driving
+            time.sleep(0.05)
+        if node.mode == "run" and not node.finished:
+            node.mission.result = node.mission.result or "STOPPED"
+            node.save_log()  # every run counts, so keep the log of a stopped one too
         node.destroy_node()
         rclpy.try_shutdown()
 

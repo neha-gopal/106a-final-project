@@ -3,8 +3,8 @@
 Each detection is one tag seen in one image, already in the map frame:
 its center (x, y) and yaw, the direction the tag's z axis points (out of the
 box side, toward the camera) flattened onto the floor. The box center is half
-a box behind the tag, along that axis. Averaging about 10 fresh detections
-smooths out the wobble of a single one.
+a box behind the tag, along that axis. Taking the median of about 10 fresh
+detections smooths out the wobble of a single one and ignores a bad one.
 """
 import math
 import statistics

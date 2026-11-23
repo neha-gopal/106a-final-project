@@ -41,7 +41,7 @@ In a second terminal, hold a box in front of the robot and compare the tag's dis
 ros2 run tf2_ros tf2_echo base_link ar_marker_1
 ```
 
-The `x` value should match the tape to within a centimeter or two. If every distance is off by about 3 times, the tag ID and tag size don't match (see the table above). If the image blurs while the camera refocuses, turn autofocus off with `v4l2-ctl`, as the plan says. While you're here, note the closest and farthest distances where the tag still reads.
+The `x` value is measured from `base_link` (midway between the wheels), not from the lens, so measure the tape from there too. It should match to within a centimeter or two. If every distance is off by about 3 times, the tag ID and tag size don't match (see the table above). If the image blurs while the camera refocuses, turn autofocus off with `v4l2-ctl`, as the plan says. While you're here, note the closest and farthest distances where the tag still reads.
 
 **3. Make the map.** Take both boxes out. Put the robot on the center of cell (0,0) facing east. Start mapping with Lab 4's launch file and drive slowly through every room and the corridor:
 
@@ -60,7 +60,10 @@ If mapping goes badly and the maze was built exactly to the plan's measurements,
 
 ```bash
 ros2 run maze_pusher make_map src/maze_pusher/maps/maze
+colcon build --packages-select maze_pusher
 ```
+
+Either way, rebuild after saving the map. The launch file loads the map from the installed copy, so a map saved without a rebuild isn't found.
 
 **4. Check that the map lines up with the grid.** Start everything, with the robot back on cell (0,0) facing east:
 
@@ -85,12 +88,12 @@ Open RViz (`rviz2`), set the fixed frame to `map`, and add a Map display (`/map`
 4. Terminal 2, to record everything for later:
 
    ```bash
-   ros2 bag record -o run_L2_01 /tf /tf_static /scan /odom /cmd_vel /aruco_markers /amcl_pose /maze_pusher/markers
+   ros2 bag record -o ~/maze_pusher_logs/run_L2_01 /tf /tf_static /scan /odom /cmd_vel /aruco_markers /amcl_pose /maze_pusher/markers
    ```
 
 5. Terminal 3: `ros2 run maze_pusher mission --ros-args -p layout:=L2`
-6. Ctrl-C in terminal 3 stops the robot at any time.
-7. When it finishes, measure the block's center against the floor tape with a ruler and write it down. A run passes if it is within 5 cm. Copy the CSV log from `~/maze_pusher_logs/` into `results/`. Put the rosbag and the video in the team Drive folder.
+6. Ctrl-C in terminal 3 stops the robot at any time, and still saves that run's log as STOPPED. Keep a hand near the robot anyway, the first few times you try this.
+7. When it finishes, measure the block's center against the floor tape with a ruler and write it down. A run passes if it is within 5 cm. Copy the CSV log from `~/maze_pusher_logs/` into `results/`. Put the rosbag (also in `~/maze_pusher_logs/`) and the video in the team Drive folder.
 
 For the videos, record one uncut run per layout with RViz's view of the plan inset in a corner (plan Section 9).
 
@@ -104,3 +107,4 @@ For the videos, record one uncut run per layout with RViz's view of the plan ins
 | The robot stops a little short of a heading and sits there | The wheels ignore very slow turns. Raise `MIN_TURN_RATE`. |
 | Pushes always stop short or go too far | `PUSH_SHORT`, or wheel slip. The top-up push covers small shortfalls. |
 | The robot swerves while pushing | Lower `K_POINT`, or raise `OFFSET_L` (plan Section 7). |
+| `can't see the block` after pushes, though `ros2 topic echo /aruco_markers` shows tags | The robot's clock and the lab computer's clock disagree by about a second or more, so the mission thinks fresh detections are old. Check both with `date` and sync them. |

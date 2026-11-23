@@ -64,7 +64,9 @@ def main():
         sim, mission = watch(args)
     for when, text in mission.events:
         print(f"{when:6.1f} s  {text}")
-    if "block" in sim.boxes:
+    if mission.result == "UNSOLVABLE":
+        print("the mission said UNSOLVABLE (a pass for L4, which has no plan)")
+    elif "block" in sim.boxes:
         print(f"the block is really {100 * sim.block_error():.1f} cm from the target center (pass: within 5 cm)")
     if not (args.no_window or args.gif):
         import matplotlib.pyplot as plt

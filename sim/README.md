@@ -35,7 +35,7 @@ ros2 launch maze_pusher sim.launch.py layout:=L2
 ros2 run maze_pusher mission --ros-args -p layout:=L2     # second terminal
 ```
 
-On robot day, only the first line changes (to `robot.launch.py`). See [docs/ROBOT_DAY.md](../docs/ROBOT_DAY.md).
+On robot day, only the first line changes, to `ros2 launch maze_pusher robot.launch.py robot:=<robot name>`. See [docs/ROBOT_DAY.md](../docs/ROBOT_DAY.md).
 
 ## What it models
 
@@ -58,3 +58,5 @@ The simulator's core is inside our ROS package (`src/maze_pusher/maze_pusher/sim
 | [teleop.py](teleop.py) | Drive with the keyboard. |
 | [viewer.py](viewer.py) | Draws the world, plus what the mission believes (dashed boxes, dotted plan). |
 | [setup_path.py](setup_path.py) | Lets these scripts find our code without building ROS. |
+| [requirements.txt](requirements.txt) | The Python packages these scripts need. |
+| [demo.gif](demo.gif) | The animation at the top of this page, made with `run_mission.py L3 --gif`. |

@@ -1,6 +1,6 @@
 # maze_pusher: a tour of our code
 
-Everything here follows the project plan (`docs/project_plan.pdf`). Section numbers below are the plan's. Only the two `*_node.py` files use ROS, so you can run, test, and change everything else on any laptop.
+Everything here follows the project plan (`docs/project_plan.pdf`). Section numbers below are the plan's. Only the two `*_node.py` files and the launch files use ROS, so you can run, test, and change everything else on any laptop.
 
 ## How one run works
 
@@ -21,9 +21,14 @@ At the start the robot waits for AMCL to settle, then turns in place in 45° ste
 | [frames.py](maze_pusher/frames.py) | Camera and tag rotations: camera frame to map frame, flattened onto the floor. | 5 |
 | [mission_node.py](maze_pusher/mission_node.py) | ROS wrapper: TF and `/aruco_markers` in, `/cmd_vel` out, CSV log, RViz markers. | 8 |
 | [sim/world.py](maze_pusher/sim/world.py) | The 2D simulator: robot, boxes, pushing, odometry slip, AMCL error, tag detections. | |
+| [geometry.py](maze_pusher/geometry.py) | Poses, composing and inverting them, and the shared `wrap` for angle errors. | 5, 7 |
 | [sim_node.py](maze_pusher/sim_node.py) | ROS wrapper that makes the simulator look exactly like the robot on topics and TF. | |
 | [make_map.py](maze_pusher/make_map.py) | Draws the maze map from `maze.py` (a backup for the Cartographer map). | 4 |
+| [sim/runner.py](maze_pusher/sim/runner.py) | Plays one whole run of the mission against the simulator (used by the tests and `sim/`). | 9 |
 | [launch/](launch/) | `robot.launch.py` for the TurtleBot and `sim.launch.py` for the simulator. | |
+| [launch_parts.py](maze_pusher/launch_parts.py) | The camera transform node that both launch files share. | 5 |
+| [maps/](maps/README.md) | Where the Session 1 map goes. | 4 |
+| [test/](test/) | The tests: planner, estimator, frames, motion, simulator, and whole runs. | 9 |
 
 ## The ideas worth explaining in the presentation
 
