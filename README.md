@@ -2,7 +2,7 @@
 
 A TurtleBot pushes boxes through a small cardboard maze until the main box sits on a taped target. The robot can only push, never pull. Our own code plans the pushes, drives each push, and finds the boxes from their ArUco tags. The full plan is in [docs/project_plan.pdf](docs/project_plan.pdf).
 
-Team (GitHub names): GarySUppal, neha-gopal, epayopay-dev.
+Team (GitHub names): GarySUppal, neha-gopal, epayopay-dev, anchita-ganesh.
 
 ## Get started
 
