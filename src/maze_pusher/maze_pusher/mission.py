@@ -19,9 +19,7 @@ from maze_pusher.geometry import Pose, compose, invert, wrap
 from maze_pusher.motion import BackUp, Straight, Turn, Wait
 
 TAGS = {"block": settings.BLOCK_TAG, "obstacle": settings.OBSTACLE_TAG}
-LOOKOUTS = [(2, 0), (2, 1)]   # where to look up the corridor if a box is missing at the start
-MAX_PUSHES = 20
-MAX_TOPUPS = 2
+LOOKOUTS = [(2, 0), (2, 1)]   # where to look up the corridor if a box is still missing after turning in place
 
 
 class Do:
@@ -166,10 +164,15 @@ class Mission:
                 self._start_search()
             return
         block = self.estimates["block"]
-        if block.cell == maze.TARGET and self._target_error() <= settings.DONE_TOLERANCE:
-            self._finish("DONE", f"block is {100 * self._target_error():.1f} cm from the target center")
+        if block.cell == maze.TARGET:
+            # Already in the target cell. If it is still over 5 cm off, the error is
+            # sideways or in the estimate, and no push from here can fix it.
+            note = ""
+            if self._target_error() > settings.DONE_TOLERANCE:
+                note = " (over 5 cm by our estimate; check it with the ruler)"
+            self._finish("DONE", f"block is {100 * self._target_error():.1f} cm from the target center{note}")
             return
-        if self.pushes >= MAX_PUSHES:
+        if self.pushes >= settings.MAX_PUSHES:
             self._fail("too many pushes")
             return
         obstacle = self.estimates.get("obstacle")
@@ -181,6 +184,9 @@ class Mission:
         self.plan = planner.plan(self.robot_cell, block.cell, obstacle.cell if obstacle else None)
         if self.plan is None:
             self._finish("UNSOLVABLE", "no sequence of pushes can get the block to the target")
+            return
+        if not self.plan or all(move.kind == "walk" for move in self.plan):
+            self._fail("the plan has no push in it")
             return
         self._event(f"plan: {planner.describe(self.plan)}")
         walks = []
@@ -286,7 +292,7 @@ class Mission:
             if self._extra_backups < 2:
                 self._extra_backups += 1
                 self._event(f"can't see the {name} yet; backing up a little more")
-                self._queue_back_up(0.10)
+                self._queue_back_up(settings.RECOVER_BACKUP)
                 self._queue_wait(settings.LOOK_TIME)
                 return
             self._event(f"lost the {name}; searching")
@@ -320,7 +326,7 @@ class Mission:
             self._plan_next()
             return
 
-        needs_topup = shortfall > settings.SHORTFALL_NOISE and self._topups < MAX_TOPUPS
+        needs_topup = shortfall > settings.SHORTFALL_NOISE and self._topups < settings.MAX_TOPUPS
         if name == "block" and fresh.cell == maze.TARGET:
             if needs_topup:
                 self._queue_topup()
@@ -360,7 +366,7 @@ class Mission:
             self._event(f"move took too long in {self.state}; backing up and replanning")
             self.state = "RECOVER"
             self.robot_cell = maze.cell_of(*self.grid_pose()[:2])
-            self._queue_back_up(0.10)
+            self._queue_back_up(settings.RECOVER_BACKUP)
 
     def _fail(self, reason):
         self._finish("FAILED", reason)

@@ -1,8 +1,12 @@
-"""Every number we measure or tune, in one place.
+"""Every number we measure or tune on the robot, in one place.
 
 The robot code, the launch files, and the simulator all read this file, so
 after Session 1 you change a number here once and everything follows.
 Units are meters, seconds, and radians unless a name ends in _DEG.
+
+Two kinds of numbers live elsewhere: where the map sits on the grid
+(MAP_TO_GRID in maze.py), and the simulator's guesses about the real world
+(the CAPITAL names at the top of sim/world.py).
 """
 
 # ---- Camera: measure these on the robot (plan Section 4) ----
@@ -45,3 +49,8 @@ SHORTFALL_NOISE = 0.03    # a box farther short than this gets a top-up push
 TURNED_LIMIT_DEG = 15     # a box turned more than this must be squared by the next push
 DONE_TOLERANCE = 0.05     # the block counts as on target within this distance
 SEARCH_PAUSE = 1.0        # seconds at each heading while searching for boxes
+
+# ---- Giving up and recovering (plan Section 8) ----
+MAX_PUSHES = 20           # stop with FAILED after this many pushes and top-ups
+MAX_TOPUPS = 2            # top-up pushes allowed in a row on one box
+RECOVER_BACKUP = 0.10     # back up this far when a move times out or a box can't be seen
