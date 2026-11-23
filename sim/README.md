@@ -41,7 +41,7 @@ ros2 launch maze_pusher sim.launch.py layout:=L2
 ros2 run maze_pusher mission --ros-args -p layout:=L2     # second terminal
 ```
 
-On robot day, only the first line changes, to `ros2 launch maze_pusher robot.launch.py robot:=<robot name>`. See [docs/ROBOT_DAY.md](../docs/ROBOT_DAY.md).
+On robot day, only the first line changes, to `ros2 launch maze_pusher robot.launch.py robot:=<robot name>`. Leave out `robot:=` if the camera publishes on plain `/image_raw`. See [docs/ROBOT_DAY.md](../docs/ROBOT_DAY.md).
 
 ## What it models
 

@@ -25,7 +25,9 @@ Robot time is short (3 future hours per team), so do everything you can before t
 
 ## Session 1: measure, map, and test pushes
 
-Start the robot the same way as in Lab 4 (bring-up and camera). Our launch file replaces Lab 4's `tag_launch.py`, so don't run that one.
+Start the robot the same way as in Lab 4: power it on, `ping <robot name>`, then `ssh <robot name>@<robot name>` (the password is in Lab 4). In that ssh terminal run `ros2 launch turtlebot3_bringup robot.launch.py`, and in a second ssh terminal run `ros2 launch usb_cam usb_cam.launch.py`. Our launch file replaces Lab 4's `tag_launch.py`, so don't run that one.
+
+On the lab computer, run `ros2 topic list | grep image_raw`. If you see `/<robot name>/image_raw`, pass `robot:=<robot name>` to every `robot.launch.py` command below. If you see just `/image_raw`, leave `robot:=` out.
 
 **1. Measure the camera.** With a ruler, measure how far the camera lens is ahead of `base_link` (the point midway between the wheels), how high it is above `base_link` (which sits about 1 cm above the floor), and how far it tilts down. Put the three numbers in `settings.py` (`CAMERA_X`, `CAMERA_Z`, `CAMERA_TILT_DEG`) and rebuild. Both launch files read them from there.
 
@@ -104,7 +106,7 @@ For the videos, record one uncut run per layout with RViz's view of the plan ins
 | What you see | Likely cause |
 | --- | --- |
 | `waiting for TF odom and map -> base_link` | AMCL hasn't started or isn't localized, the map didn't load, or Cartographer is still running. |
-| `can't see the block` every time | Wrong tag ID or tag size for the detector's table, the camera topic name doesn't match `robot:=`, or the box is closer than the camera can read. Try a bigger `BACKUP_MARGIN`. |
+| `can't see the block` every time | Wrong tag ID or tag size for the detector's table, `robot:=` doesn't match the camera topic (see the top of Session 1), or the box is closer than the camera can read. Try a bigger `BACKUP_MARGIN`. |
 | Box positions off by the same amount everywhere | The camera numbers in `settings.py`, or `MAP_TO_GRID` in `maze.py`. |
 | The robot stops a little short of a heading and sits there | The wheels ignore very slow turns. Raise `MIN_TURN_RATE`. |
 | Pushes always stop short or go too far | `PUSH_SHORT`, or wheel slip. The top-up push covers small shortfalls. |
