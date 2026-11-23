@@ -37,6 +37,7 @@ K_POINT = 1.5             # point-offset gain k, 1/s
 K_TURN = 2.0              # heading gain, 1/s
 MAX_TURN_RATE = 1.0       # rad/s
 MIN_TURN_RATE = 0.15      # rad/s; slower than this the real wheels may not move
+MIN_DRIVE_SPEED = 0.012   # m/s; the TurtleBot rounds speeds down to 0.01 m/s steps, so slower is 0
 TURN_TOLERANCE_DEG = 1.5
 PUSH_SHORT = 0.02         # a push aims to leave the box this far short of the cell center
 TOPUP_SHORT = 0.01        # a top-up push aims for this
@@ -52,6 +53,7 @@ SEARCH_PAUSE = 1.0        # seconds at each heading while searching for boxes
 MAX_LOOKOUTS = 6          # extra cells to search from when a box is still missing
 
 # ---- Giving up and recovering (plan Section 8) ----
+ODOM_TIMEOUT = 0.5        # s; if odometry stops updating this long, stop the robot
 MAX_PUSHES = 20           # stop with FAILED after this many pushes and top-ups
 MAX_TOPUPS = 2            # top-up pushes allowed in a row on one box
 RECOVER_BACKUP = 0.10     # back up this far when a move times out or a box can't be seen

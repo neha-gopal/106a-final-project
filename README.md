@@ -6,7 +6,7 @@ Team (GitHub names): GarySUppal, neha-gopal, epayopay-dev, anchita-ganesh.
 
 ## Where we are (11/23)
 
-The code for every part is written, and the whole mission runs in the simulator. All 37 tests pass, and `sim/evaluate.py` beats every bar in the plan's test table. Two stretch-tier items already work in the simulator: L5, where the obstacle must first be cleared out of the target, and boxes placed anywhere in the bottom room or corridor, even when one hides the other. Start with the [code tour](src/maze_pusher/README.md); it says which files you need to know line by line and which you can skip. None of it has run on the real robot yet, and the ROS side hasn't been built on a lab computer yet. So the next steps, in order, are:
+The code for every part is written, and the whole mission runs in the simulator. All 37 tests pass, and `sim/evaluate.py` beats every bar in the plan's test table. Two stretch-tier items already work in the simulator: L5, where the obstacle must first be cleared out of the target, and boxes placed anywhere in the bottom room or corridor, even when one hides the other. Start with the [code tour](src/maze_pusher/README.md); it says which files you need to know line by line and which you can skip. The ROS side has been built and run under ROS 2 Humble against the simulator node, including the safeguards in the code tour, but not yet on a lab computer or the real robot. So the next steps, in order, are:
 
 1. On a lab computer, build and run `ros2 launch maze_pusher sim.launch.py layout:=L2 mission:=true`. Fix anything that breaks there first.
 2. Pick an owner for each role below, and assign yourself the matching issue.
@@ -36,9 +36,10 @@ pip install -r sim/requirements.txt
 python3 sim/run_mission.py L3
 ```
 
-On a lab computer, run the same thing through ROS, exactly as it will run on the robot:
+On a lab computer, run the same thing through ROS, exactly as it will run on the robot. The first line keeps the simulator's messages on this computer, so they can't reach a real robot on the same network:
 
 ```bash
+export ROS_LOCALHOST_ONLY=1
 ros2 launch maze_pusher sim.launch.py layout:=L3 mission:=true
 ```
 

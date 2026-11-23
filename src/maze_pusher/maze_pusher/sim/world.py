@@ -124,7 +124,11 @@ class MazeSim:
     # ---- What our code uses (each one stands for a ROS topic) ----
 
     def cmd_vel(self, v, w):
-        """Set forward speed (m/s) and turn rate (rad/s), like publishing /cmd_vel."""
+        """Set forward speed (m/s) and turn rate (rad/s), like publishing /cmd_vel.
+
+        Like the real TurtleBot, speeds are cut down to steps of 0.01 (m/s and rad/s).
+        """
+        v, w = math.trunc(v * 100) / 100, math.trunc(w * 100) / 100
         self._cmd = (float(np.clip(v, -MAX_V, MAX_V)), float(np.clip(w, -MAX_W, MAX_W)))
 
     def step(self, seconds=DT):

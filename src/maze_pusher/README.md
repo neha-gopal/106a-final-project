@@ -47,9 +47,20 @@ What the simulator can't show us, from most to least risky:
 2. **Real box physics.** Friction varies, a box can catch on floor tape, and cardboard walls move when bumped.
 3. **AMCL in a small maze.** Real AMCL can jump or settle on the wrong pose, especially in a small maze that looks similar in several directions.
 4. **The camera.** Autofocus blur, lighting, and motion blur.
-5. **Plumbing.** Topic names, Wi-Fi delay, the robot's clock disagreeing with the lab computer's, and the battery.
+5. **Plumbing.** Topic names, Wi-Fi delay, and the battery.
 
 After Session 1, put the measured numbers into the CAPITAL constants at the top of `sim/world.py`. From then on, the simulator predicts the real robot instead of guessing.
+
+**Safeguards in `mission_node.py`.** Some real-robot problems can't happen in the plain-Python simulator, so the ROS node guards against them. Each one was tested under ROS 2 Humble with the simulator node.
+
+1. **It doesn't move until AMCL confirms the start pose.** A start pose sent before AMCL is ready is simply lost. So the node resends it every half second until `/amcl_pose` reports the robot within 10 cm and 10° of the start.
+2. **Tag sightings are timed by when they arrive.** The robot stamps images with its own clock, which can be seconds or hours off from the lab computer's. The image's own stamp is still used to look up where the camera was, because the robot's position data uses the same robot clock. Tested with the robot's clock 16 s behind, 20 s ahead, and 1 hour ahead.
+3. **It stops if odometry freezes.** If the robot's position stops updating for half a second (a Wi-Fi hiccup or a crashed driver), it sends zero speed instead of steering by an old position, and carries on when odometry comes back.
+4. **Every way of quitting stops the robot and saves the log.** That covers Ctrl-C, closing the terminal, and a crash. It also ignores a second Ctrl-C until the stop command is confirmed delivered.
+
+One gap stays: if the Wi-Fi drops completely, the robot keeps its last command and no message can reach it. That's why ROBOT_DAY says to keep a hand ready.
+
+The TurtleBot also rounds speed commands down to steps of 0.01 m/s, so a very slow command becomes zero. `motion.py` never asks for less than `MIN_DRIVE_SPEED` while a move is unfinished, and the simulator now rounds the same way.
 
 ## Files
 

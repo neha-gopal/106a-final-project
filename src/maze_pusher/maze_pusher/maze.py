@@ -37,7 +37,9 @@ LAYOUTS = {
 }
 
 # Where the grid frame sits in the map frame (x, y, angle). Measure it in RViz
-# after making the map (plan Section 5). Zero means the map and grid match.
+# after making the map (plan Section 5). Zero means the map and grid match,
+# which is true for the drawn map from make_map. A Cartographer map starts at
+# the robot's IMU, 3.2 cm behind base_link, so expect about (0.032, 0, 0) there.
 MAP_TO_GRID = Pose(0.0, 0.0, 0.0)
 
 DIRECTIONS = {"N": (0, 1), "E": (1, 0), "S": (0, -1), "W": (-1, 0)}

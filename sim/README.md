@@ -37,9 +37,12 @@ This lets you drive the robot yourself with the same keys as `turtlebot3_teleop`
 The simulator also runs as a ROS node that looks exactly like the robot. It publishes the same TF frames and the same `/aruco_markers` messages, and listens on `/cmd_vel`. So the real launch-and-run steps can be practiced with no robot:
 
 ```bash
+export ROS_LOCALHOST_ONLY=1                               # in both terminals: keep this off the real robot
 ros2 launch maze_pusher sim.launch.py layout:=L2
 ros2 run maze_pusher mission --ros-args -p layout:=L2     # second terminal
 ```
+
+Add `clock_offset:=20` to the launch line to pretend the robot's clock is 20 seconds off from the lab computer's. The mission should still work, because it times tag sightings by when they arrive.
 
 On robot day, only the first line changes, to `ros2 launch maze_pusher robot.launch.py robot:=<robot name>`. Leave out `robot:=` if the camera publishes on plain `/image_raw`. See [docs/ROBOT_DAY.md](../docs/ROBOT_DAY.md).
 
