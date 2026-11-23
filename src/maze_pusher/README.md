@@ -2,11 +2,54 @@
 
 Everything here follows the project plan (`docs/project_plan.pdf`). Section numbers below are the plan's. Only the two `*_node.py` files and the launch files use ROS, so you can run, test, and change everything else on any laptop.
 
+## The big idea
+
+The robot is a careful pusher that never trusts its own pushes. It pushes a box one cell, backs off, looks at the box again, and only then decides what to do next. Everything else in this package supports that loop.
+
+The maze is a 5×5 grid of 40 cm cells: a bottom room, a top room, and a one-cell corridor between them. The target is the cell just above the corridor. There are two boxes, each with the same ArUco tag on all four sides. The **block** is the box we deliver, and the **obstacle** may be in the way. The robot always starts in the bottom-left cell, (0, 0), facing east.
+
+## What talks to what in ROS
+
+Four pieces run at the same time. Only the last one is our code.
+
+```
+camera ──image──▶ ArUco detector ──/aruco_markers──▶ ┐
+LiDAR + saved map ──▶ AMCL ──TF map → odom────────▶ ├─▶ mission node ──/cmd_vel──▶ wheels
+wheel encoders ─────────────TF odom → base_link────▶ ┘
+```
+
+The staff **tag detector** (`ros2_aruco`) finds tags in the camera image and reports where each one is relative to the camera. **AMCL** matches the LiDAR scan against the map we save in Session 1, which tells the robot where it is in the maze. AMCL is accurate, but it jumps a little now and then. **Wheel odometry** gives a smooth, short-term sense of motion, but it drifts and over-counts when the wheels slip. A fixed transform from `launch_parts.py` says where the camera sits on the robot, so a tag seen by the camera can be placed on the map.
+
+The **mission node** (`mission_node.py`, which wraps `mission.py`) runs 20 times a second. Each time, it reads where the robot is and any new tag sightings, and it sends back one forward speed and one turn rate on `/cmd_vel`. On the robot, `robot.launch.py` starts the detector, the camera transform, and AMCL. In the simulator, `sim.launch.py` starts a fake robot that publishes the same topics, so the mission node can't tell the difference.
+
 ## How one run works
 
-The mission node runs a state machine 20 times a second. Each time, it gets the robot's odometry pose, its map pose from AMCL, and any new tag detections, and it answers with a forward speed and a turn rate for `/cmd_vel`.
+1. **Find the boxes.** The robot turns in place in 45° steps, pausing about a second at each heading, because a moving camera blurs the tags. Each tag sighting becomes a box position: the tag's place on the map, plus half a box behind it. Taking the median of about 10 sightings removes the jitter (`box_estimator.py`). If one box hides the other, the robot searches again from nearby cells it knows are empty (the three rules below).
+2. **Plan.** A* searches over states made of the robot's cell *and* each box's cell, not just where the robot is. That's what lets it decide to walk around below the block before pushing it north, or to shove the obstacle aside first. A walk costs 1 and a push costs 3. If no plan exists, as in L4, where the block is stuck against the bottom wall, the robot says UNSOLVABLE without pushing anything (`planner.py`).
+3. **Drive to the push spot and push one cell.** The robot turns only at cell centers, then drives straight with our Lab 8 point-offset controller. That controller steers a point 10 cm ahead of the robot, which makes the path error shrink exponentially (`motion.py`). Each push aims to leave the box 2 cm short of the cell center, because the robot can always push more but can never pull back.
+4. **Back up and look again.** The camera can't see a box while touching it, so after every push the robot backs up and measures the box again. It uses only sightings from after the back-up started. Then it decides one of four things:
+   - The box is where it should be: carry on with the plan.
+   - The box stopped more than 3 cm short: do a small top-up push (at most 2 in a row).
+   - The box ended up in a different cell: throw the plan away and replan from what it sees.
+   - The block is on the target within 5 cm: finish DONE.
 
-At the start the robot waits for AMCL to settle, then turns in place in 45° steps to find the boxes. If one box hides the other, it looks again from nearby cells it knows are empty. Once it knows which cell each box is in, the planner finds the cheapest sequence of walks and pushes. The robot drives to the cell behind the box, turns to face the push, and pushes the box one cell. Then it backs up, looks at the box again, and decides what to do next: carry on, top up a push that stopped short, replan because the box went somewhere else, or stop. It repeats until the block is on the target, or until it decides there is no plan or something went wrong.
+**When something goes wrong, the robot doesn't guess.** If a push takes too long, it stops and checks the box. If any other move takes too long, it backs up 10 cm and replans. A lost box starts a new search, and after three search rounds the run ends as FAILED. A block that stays rotated more than 15° after a push meant to square it also ends the run as FAILED. Every run, finished or stopped, saves a CSV log for `results/`.
+
+## The simulator versus the real robot
+
+The same `mission.py` drives both. The simulator (`sim/world.py`) already models the errors we expect most. While pushing, the wheels slip 3%, so odometry says the robot went farther than it did, and odometry keeps counting if the robot is stuck. AMCL is about 1.5 cm off and drifts. Tag sightings jitter, and tags are only seen between 15 cm and 1 m away, inside a 60° view, when nothing blocks them, and when the robot isn't turning fast. A box spins if it's pushed off-center, and the robot's body can't pass through walls.
+
+Because the robot looks again after every push, random errors like these don't build up from one push to the next. The noise sweep (`results/`) shows the mission still works at about 1.5× these guesses.
+
+What the simulator can't show us, from most to least risky:
+
+1. **Errors that shift every measurement the same way.** Examples are a camera position that's 2 cm off, a map that's slightly rotated relative to the grid, or a maze built with cells that aren't really 40 cm. Looking again can't catch these, because every look is wrong in the same direction. The robot would report DONE while the box is really 5 cm off. Session 1 in `docs/ROBOT_DAY.md` exists to measure these.
+2. **Real box physics.** Friction varies, a box can catch on floor tape, and cardboard walls move when bumped.
+3. **AMCL in a small maze.** Real AMCL can jump or settle on the wrong pose, especially in a small maze that looks similar in several directions.
+4. **The camera.** Autofocus blur, lighting, and motion blur.
+5. **Plumbing.** Topic names, Wi-Fi delay, the robot's clock disagreeing with the lab computer's, and the battery.
+
+After Session 1, put the measured numbers into the CAPITAL constants at the top of `sim/world.py`. From then on, the simulator predicts the real robot instead of guessing.
 
 ## Files
 
