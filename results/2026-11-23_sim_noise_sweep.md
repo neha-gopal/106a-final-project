@@ -33,3 +33,5 @@ The mission holds up at 1.5× the guessed noise and starts failing at 2×. L4 ne
 ## Volunteer placements
 
 The robot tried every way to put the block, alone or with the obstacle, in the bottom room or corridor: 100 placements. It handled 100 of 100 correctly. When a plan existed, it delivered the block within 5 cm. When none did, it said UNSOLVABLE without pushing. That includes placements where one box hides the other from the start cell.
+
+**Rerun later on 11/23, after the simulator started rounding speeds the way the real TurtleBot does:** 98 of 100. Both misses delivered the block but ended 5.1 and 5.2 cm off, just over the ruler check. Every search still found both boxes without touching a hidden one. On the same rerun, the test table with 20 runs per row gave L1 20/20, L2 20/20, L3 20/20, L4 20/20, nudge 20/20, and L5 19/20.
