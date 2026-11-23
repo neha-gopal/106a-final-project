@@ -49,6 +49,7 @@ SHORTFALL_NOISE = 0.03    # a box farther short than this gets a top-up push
 TURNED_LIMIT_DEG = 15     # a box turned more than this must be squared by the next push
 DONE_TOLERANCE = 0.05     # the block counts as on target within this distance
 SEARCH_PAUSE = 1.0        # seconds at each heading while searching for boxes
+MAX_LOOKOUTS = 6          # extra cells to search from when a box is still missing
 
 # ---- Giving up and recovering (plan Section 8) ----
 MAX_PUSHES = 20           # stop with FAILED after this many pushes and top-ups

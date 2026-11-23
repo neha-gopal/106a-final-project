@@ -19,7 +19,6 @@ from maze_pusher.geometry import Pose, compose, invert, wrap
 from maze_pusher.motion import BackUp, Straight, Turn, Wait
 
 TAGS = {"block": settings.BLOCK_TAG, "obstacle": settings.OBSTACLE_TAG}
-LOOKOUTS = [(2, 0), (2, 1)]   # where to look up the corridor if a box is still missing after turning in place
 
 
 class Do:
@@ -56,8 +55,11 @@ class Mission:
         self._push = None
         self._topups = 0
         self._turned_before = False
-        self._searches = 0
-        self._lookouts = list(LOOKOUTS)
+        self._search_rounds = 0     # one at the start, plus one each time a box goes missing
+        self._lookouts_left = 0
+        self._safe = set()          # cells seen to be empty this round: safe to walk through
+        self._searched_from = set()
+        self._search_origin = maze.START
         self._last_push_dir = None
         self._check_since = 0.0
         self._extra_backups = 0
@@ -99,6 +101,8 @@ class Mission:
             self.state = "LOCALIZE_WAIT"
         elif self.state == "LOCALIZE_WAIT":
             self._start_search()
+        elif self.state == "LOOKOUT":
+            self._start_search(new_round=False)
         elif self.state == "FIND_BOXES":
             self._finish_search()
         elif self.state == "PLAN":
@@ -113,9 +117,16 @@ class Mission:
 
     # ---- FIND_BOXES ----
 
-    def _start_search(self):
+    def _start_search(self, new_round=True):
+        """Turn in place in 45 degree steps, pausing at each to collect detections."""
         self.state = "FIND_BOXES"
-        self._searches += 1
+        if new_round:
+            self._search_rounds += 1
+            self._lookouts_left = settings.MAX_LOOKOUTS
+            self._safe = {self.robot_cell}
+            self._searched_from = set()
+            self._search_origin = self.robot_cell
+        self._searched_from.add(self.robot_cell)
         self._last_push_dir = None  # turning around breaks any straight line of pushes
         self._search_since = self.time
         self._event(f"looking for the {', '.join(self._missing()) or 'boxes'}")
@@ -140,24 +151,55 @@ class Mission:
             self.state = "PLAN"
             self._plan_next()
             return
-        occupied = {e.cell for e in self.estimates.values()}
-        while self._lookouts:
-            lookout = self._lookouts.pop(0)
-            path = planner.walk_path(self.robot_cell, lookout, occupied)
-            if lookout not in occupied and path is not None:
-                self._event(f"still missing the {', '.join(missing)}; looking from cell {lookout}")
-                self._queue_walk(path)
-                self._steps.append((1.0, lambda c=lookout: Do(lambda: setattr(self, "robot_cell", c))))
-                self.state = "LOCALIZE_WAIT"  # search again when the walk is done
-                return
+        lookout, path = self._next_lookout()
+        if lookout is not None:
+            self._lookouts_left -= 1
+            self._event(f"still missing the {', '.join(missing)}; looking from cell {lookout}")
+            self._queue_walk(path)
+            self._steps.append((1.0, lambda c=lookout: Do(lambda: setattr(self, "robot_cell", c))))
+            self.state = "LOOKOUT"  # search again when the walk is done
+            return
         self._fail(f"could not find the {', '.join(missing)}")
+
+    def _next_lookout(self):
+        """Pick the next cell to search from, like exploring a dark room. Three rules:
+
+        1. The robot just turned in place and didn't see the box, so the box
+           isn't in any open cell next to it (it would have been seen up close).
+           Those cells are safe.
+        2. Walk only through safe cells. Any other cell might hold the hidden
+           box, and walking into it would shove the box blind.
+        3. Look next from the safe cell closest to where this search round began,
+           so the robot searches outward in rings. Ties go to the shorter walk.
+        """
+        occupied = {e.cell for e in self.estimates.values()}
+        here = self.robot_cell
+        for d in maze.DIRECTIONS:                                   # rule 1
+            cell = maze.neighbor(here, d)
+            if maze.inside(cell) and not maze.blocked(here, d) and cell not in occupied:
+                self._safe.add(cell)
+        if self._lookouts_left <= 0:
+            return None, None
+        all_cells = {(c, r) for c in range(maze.SIZE) for r in range(maze.SIZE)}
+        unsafe = (all_cells - self._safe) | occupied
+        ox, oy = self._search_origin
+        options = []
+        for cell in self._safe - self._searched_from - occupied:
+            path = planner.walk_path(here, cell, unsafe)               # rule 2
+            if path is not None:
+                rings = abs(cell[0] - ox) + abs(cell[1] - oy)         # rule 3
+                options.append((rings, len(path), cell, path))
+        if not options:
+            return None, None
+        _, _, cell, path = min(options)
+        return cell, path
 
     # ---- PLAN and DRIVE_TO_PUSH ----
 
     def _plan_next(self):
         missing = self._missing()
         if missing:
-            if self._searches >= 3:
+            if self._search_rounds >= 3:
                 self._fail(f"lost the {', '.join(missing)}")
             else:
                 self.robot_cell = maze.cell_of(*self.grid_pose()[:2])

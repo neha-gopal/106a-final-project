@@ -6,7 +6,7 @@ Team (GitHub names): GarySUppal, neha-gopal, epayopay-dev, anchita-ganesh.
 
 ## Where we are (11/23)
 
-The code for every part is written, and the whole mission runs in the simulator. All 34 tests pass, and `sim/evaluate.py` beats every bar in the plan's test table. None of it has run on the real robot yet, and the ROS side hasn't been built on a lab computer yet. So the next steps, in order, are:
+The code for every part is written, and the whole mission runs in the simulator. All 37 tests pass, and `sim/evaluate.py` beats every bar in the plan's test table. Two stretch-tier items already work in the simulator: L5, where the obstacle must first be cleared out of the target, and boxes placed anywhere in the bottom room or corridor, even when one hides the other. Start with the [code tour](src/maze_pusher/README.md); it says which files you need to know line by line and which you can skip. None of it has run on the real robot yet, and the ROS side hasn't been built on a lab computer yet. So the next steps, in order, are:
 
 1. On a lab computer, build and run `ros2 launch maze_pusher sim.launch.py layout:=L2 mission:=true`. Fix anything that breaks there first.
 2. Pick an owner for each role below, and assign yourself the matching issue.
@@ -79,7 +79,7 @@ This follows the plan's Timeline section. Each robot session is about 3 hours, a
 | Session 1 (aim: by Tue 11/24) | Build the maze, measure the camera, make the map, check grid alignment, 20 test pushes. | Saved map and measured numbers are in a pull request. |
 | Session 2 | Drives and the estimator on the robot; L1 end to end. | L1 works. |
 | Session 3 | L2 and L4; tune the gains. | Check-In 2 (week of 11/30): video of the furthest layout working, planner test results, push-test numbers. |
-| Session 4 | L3 and the nudge test. | All layouts work. |
+| Session 4 | L3 and the nudge test; L5 and volunteer placements if time allows. | All layouts work. |
 | Wed 12/2 | Midterm III. | |
 | Session 5 (by Wed 12/9) | Ten logged runs per layout with the final code, final uncut videos, slides. | Results table and videos. |
 | Thu 12/10 – Fri 12/11 | Presentation: 10 minutes plus 3 minutes of questions. | |

@@ -12,13 +12,19 @@ You need numpy and matplotlib (`pip install -r sim/requirements.txt`). Run these
 python3 sim/run_mission.py L3
 ```
 
-This watches the whole mission solve a layout: finding the boxes, planning, pushing, re-measuring, and topping up. The layouts are `L1`, `L2`, `L3`, `L4`, from the plan's test table. Add `--nudge` (with L2) for the nudge test, `--seed 4` for different noise, or `--no-window` to just print what happened.
+This watches the whole mission solve a layout: finding the boxes, planning, pushing, re-measuring, and topping up. The layouts are `L1`, `L2`, `L3`, `L4` from the plan's test table, and `L5`, the plan's stretch layout. Add `--nudge` (with L2) for the nudge test, `--seed 4` for different noise, or `--no-window` to just print what happened.
 
 ```bash
 python3 sim/evaluate.py
 ```
 
 This runs every row of the plan's test table 10 times and prints a results table like the one the plan asks for on the real robot.
+
+```bash
+python3 sim/evaluate.py --sweep
+```
+
+This shows how much worse the world can get before the mission breaks. It reruns the table with every noise number multiplied by 1.5, 2, and 3: wheel slip, odometry error, AMCL error, tag jitter, and how much a box twists while being pushed. `--noise 2` runs the normal table at one noise level. `--placements` tries all 100 ways to put the boxes in the bottom room and corridor, as a volunteer might. The results from 11/23 are in [results/2026-11-23_sim_noise_sweep.md](../results/2026-11-23_sim_noise_sweep.md).
 
 ```bash
 python3 sim/teleop.py L2
@@ -54,7 +60,7 @@ The simulator's core is inside our ROS package (`src/maze_pusher/maze_pusher/sim
 | File | What it does |
 | --- | --- |
 | [run_mission.py](run_mission.py) | Watch the mission run, or save it as a GIF. |
-| [evaluate.py](evaluate.py) | Run the plan's test table many times and print the results. |
+| [evaluate.py](evaluate.py) | Run the plan's test table many times and print the results, at normal or higher noise. |
 | [teleop.py](teleop.py) | Drive with the keyboard. |
 | [viewer.py](viewer.py) | Draws the world, plus what the mission believes (dashed boxes, dotted plan). |
 | [setup_path.py](setup_path.py) | Lets these scripts find our code without building ROS. |

@@ -1,6 +1,6 @@
 """Watch our real mission code run in the simulator.
 
-    python3 sim/run_mission.py L2               # any layout: L1, L2, L3, L4
+    python3 sim/run_mission.py L2               # any layout: L1, L2, L3, L4, L5
     python3 sim/run_mission.py L2 --nudge       # the plan's nudge test
     python3 sim/run_mission.py L3 --seed 4      # different noise
     python3 sim/run_mission.py L1 --no-window   # just print what happened
