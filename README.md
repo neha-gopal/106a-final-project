@@ -16,16 +16,18 @@ The code for every part is written, and the whole mission runs in the simulator.
 
 1. Accept the GitHub invite from your email.
 2. Read [HOW_WE_WORK.md](HOW_WE_WORK.md) before you change anything. It is one page.
-3. Clone and build on a lab computer (or any computer with ROS 2):
+3. Clone and build on a lab computer, inside the same `ros2` Distrobox you used in Lab 4. The SSH key you set up in Lab 4 works for this private repo once you've accepted the invite. Clone it next to your lab repo, not inside `~/ros_workspaces`:
 
 ```bash
-git clone https://github.com/GarySUppal/106a-final-project.git
-cd 106a-final-project
+distrobox enter ros2
+cd ~
+git clone git@github.com:GarySUppal/106a-final-project.git
+cd ~/106a-final-project
 colcon build --symlink-install
 source install/setup.bash
 ```
 
-The whole repo is a ROS 2 workspace. The packages live in `src/`, and you run `colcon build` from the top folder.
+The whole repo is a ROS 2 workspace. The packages live in `src/`, and you run `colcon build` from the top folder. In every new terminal, run `distrobox enter ros2`, then `cd ~/106a-final-project && source install/setup.bash`. Don't also source your Lab 4 workspace in the same terminal: both have `ros2_aruco` and `turtlebot_controller`, and ROS would pick one of them unpredictably.
 
 The whole mission already runs without a robot. On any laptop with Python, watch it solve a layout in the [simulator](sim/README.md):
 
