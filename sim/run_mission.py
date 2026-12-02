@@ -1,7 +1,6 @@
 """Watch our real mission code run in the simulator.
 
-    python3 sim/run_mission.py L2               # any layout: L1, L2, L3, L4, L5
-    python3 sim/run_mission.py L2 --nudge       # the plan's nudge test
+    python3 sim/run_mission.py L3               # any layout: L1, L3, L4
     python3 sim/run_mission.py L3 --seed 4      # different noise
     python3 sim/run_mission.py L1 --no-window   # just print what happened
     python3 sim/run_mission.py L3 --gif sim/demo.gif
@@ -28,7 +27,7 @@ def watch(args):
     def on_tick(sim, mission):
         nonlocal view, next_frame
         if view is None:
-            title = f"{args.layout}{' + nudge' if args.nudge else ''}: our mission code in the simulator"
+            title = f"{args.layout}: our mission code in the simulator"
             view = Viewer(sim, title=title, mission=mission)
             if writer:
                 writer.setup(view.fig, args.gif, dpi=60)
@@ -40,7 +39,7 @@ def watch(args):
             else:
                 plt.pause(0.001)
 
-    sim, mission = run(args.layout, seed=args.seed, nudge=args.nudge, on_tick=on_tick)
+    sim, mission = run(args.layout, seed=args.seed, on_tick=on_tick)
     view.draw()
     if writer:
         for _ in range(18):  # hold the last picture for a moment
@@ -52,14 +51,13 @@ def watch(args):
 def main():
     parser = argparse.ArgumentParser(description="Run the mission in the simulator.")
     parser.add_argument("layout", nargs="?", default="L1")
-    parser.add_argument("--nudge", action="store_true", help="slide the block east after the first push (use with L2)")
     parser.add_argument("--seed", type=int, default=0, help="change this to get different noise")
     parser.add_argument("--no-window", action="store_true", help="don't draw anything")
     parser.add_argument("--gif", help="save the run as a GIF here instead of showing a window")
     args = parser.parse_args()
 
     if args.no_window:
-        sim, mission = run(args.layout, seed=args.seed, nudge=args.nudge)
+        sim, mission = run(args.layout, seed=args.seed)
     else:
         sim, mission = watch(args)
     for when, text in mission.events:

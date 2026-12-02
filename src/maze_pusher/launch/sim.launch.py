@@ -1,7 +1,7 @@
 """Everything the robot would provide, simulated: no TurtleBot needed.
 
-    ros2 launch maze_pusher sim.launch.py layout:=L2
-    ros2 run maze_pusher mission --ros-args -p layout:=L2     # in a second terminal
+    ros2 launch maze_pusher sim.launch.py layout:=L1
+    ros2 run maze_pusher mission --ros-args -p layout:=L1     # in a second terminal
 
 Add mission:=true to start the mission node from here instead.
 """
@@ -18,7 +18,7 @@ from maze_pusher.launch_parts import camera_transform_node
 def generate_launch_description():
     layout = LaunchConfiguration("layout")
     return LaunchDescription([
-        DeclareLaunchArgument("layout", default_value="L1", description="L1, L2, L3, L4, L5, or empty"),
+        DeclareLaunchArgument("layout", default_value="L1", description="L1, L3, L4, or empty"),
         DeclareLaunchArgument("seed", default_value="0", description="change for different noise"),
         DeclareLaunchArgument("mission", default_value="false", description="also start the mission node"),
         Node(package="maze_pusher", executable="sim", output="screen",

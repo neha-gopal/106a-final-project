@@ -1,38 +1,53 @@
-"""The sample maze from the project plan (Section 4), in one place.
+"""The maze, in one place.
 
-Cells are 0.40 m squares. Cell (c, r) is column c (west to east) and row r
-(south to north). The grid frame has its origin at the center of the start
-cell (0, 0), x east and y north, so cell (c, r) has its center at
-(0.4 c, 0.4 r). The map from Session 1 should line up with this; if it is
+A 4 x 4 grid of 16 inch (0.4064 m) squares. Cell (c, r) is column c (west to
+east) and row r (south to north). The grid frame has its origin at the
+center of cell (0, 0), x east and y north, so cell (c, r) has its center at
+(CELL c, CELL r). The map from Session 1 should line up with this; if it is
 off, measure the offset in RViz and put it in MAP_TO_GRID.
+
+Drawing (the robot enters through the gap at the bottom; T is the target):
+
+    +---+   +---+---+
+    |       |       |
+    +   +---+   +   +
+    |               |
+    +---+   +   +---+
+    |   |   |       |
+    +   +   +---+   +
+    |   T   |       |
+    +---+---+   +---+
 """
 import math
 
 from maze_pusher.geometry import Pose, compose, invert
 
-CELL = 0.40
-SIZE = 5
-START = (0, 0)            # the robot starts here, facing east
-TARGET = (2, 4)           # the block has to end up here
+CELL = 0.4064             # 16 inches
+SIZE = 4
+START = (2, 0)            # the robot starts in the bottom gap, facing east
+TARGET = (1, 0)           # the block has to end up here
 
 # Walls as straight lines between grid corners. Corner (i, j) is the
-# south-west corner of cell (i, j). These match the drawing in the plan.
+# south-west corner of cell (i, j). These match the drawing above.
 WALLS = [
-    ((0, 0), (5, 0)), ((5, 0), (5, 5)), ((5, 5), (0, 5)), ((0, 5), (0, 0)),  # outside
-    ((0, 2), (2, 2)), ((3, 2), (5, 2)),  # between the bottom room and the top room
-    ((2, 2), (2, 3)), ((3, 2), (3, 3)),  # the two sides of the corridor
-    ((4, 4), (4, 5)),                    # short optional wall, top right
+    ((0, 0), (2, 0)), ((3, 0), (4, 0)),  # bottom, with the entrance gap above cell (2, 0)
+    ((0, 4), (1, 4)), ((2, 4), (4, 4)),  # top, with a gap above cell (1, 3)
+    ((0, 0), (0, 4)), ((4, 0), (4, 4)),  # left and right
+    ((2, 0), (2, 2)), ((2, 1), (3, 1)),  # around the entrance
+    ((1, 1), (1, 2)), ((0, 2), (1, 2)),  # the left side
+    ((3, 2), (4, 2)),                    # right side, middle
+    ((1, 3), (2, 3)), ((2, 3), (2, 4)),  # top left
 ]
 
-# Box layouts from the plan's test table (Section 9). None means no box.
+# Box layouts for the test table. None means no box. The corridors are one
+# cell wide, so the only cell the block can be pushed into the target from is
+# (1, 1), pushed south by the robot standing at (1, 2). That leaves no room
+# for the old L2 (push, walk around, push another way) or L5 (clear the
+# obstacle out of the target), so those two are gone.
 LAYOUTS = {
-    "L1": {"block": (2, 2), "obstacle": None},
-    "L2": {"block": (1, 1), "obstacle": None},
-    "L3": {"block": (1, 1), "obstacle": (2, 0)},
-    "L4": {"block": (2, 0), "obstacle": None},
-    # Stretch tier (plan Section 10): the obstacle sits just below the target,
-    # so the robot must push it up into the target cell and then off to the side.
-    "L5": {"block": (1, 1), "obstacle": (2, 3)},
+    "L1": {"block": (1, 1), "obstacle": None},       # one push south
+    "L3": {"block": (1, 1), "obstacle": (1, 2)},     # obstacle where the robot must stand: push it west first
+    "L4": {"block": (0, 0), "obstacle": None},       # stuck in a corner: unsolvable
     "empty": {"block": None, "obstacle": None},
 }
 
