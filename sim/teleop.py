@@ -1,7 +1,7 @@
 """Drive the simulated TurtleBot with the keyboard, like turtlebot3_teleop.
 
     python3 sim/teleop.py        # layout L1
-    python3 sim/teleop.py L3     # any layout: L1, L2, L3, L4, L5, empty
+    python3 sim/teleop.py L3     # any layout: L1, L3, L4, empty
 
 Click the window first, then use:
     w / x   speed up forward / backward

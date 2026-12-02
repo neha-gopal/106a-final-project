@@ -4,7 +4,7 @@
     python3 sim/evaluate.py --runs 30 --csv results/sim_evaluation.csv
     python3 sim/evaluate.py --noise 2        # everything twice as noisy and slippery
     python3 sim/evaluate.py --sweep          # pass rates as the noise grows: where does it break?
-    python3 sim/evaluate.py --placements     # every way a volunteer could place the boxes
+    python3 sim/evaluate.py --placements     # every way to place the boxes in the left half
 
 A run passes like on the real robot: the block's true center ends within 5 cm
 of the target's (the ruler check), or for L4 the robot says unsolvable
@@ -21,8 +21,7 @@ from maze_pusher import maze, planner
 from maze_pusher.sim import world
 from maze_pusher.sim.runner import run
 
-ROWS = [("L1", False, "9/10"), ("L2", False, "8/10"), ("L3", False, "7/10"),
-        ("L4", False, "10/10"), ("L2", True, "7/10"), ("L5", False, "stretch")]
+ROWS = [("L1", "9/10"), ("L3", "7/10"), ("L4", "10/10")]
 
 # The simulator's guesses about the real world that --noise scales: wheel slip,
 # odometry error, AMCL error, tag jitter, and how much a pushed box twists.
@@ -37,9 +36,9 @@ def set_noise(factor):
         setattr(world, name, BASE[name] * factor)
 
 
-def run_row(layout, nudge, seed):
+def run_row(layout, seed):
     """One run, judged like the real robot. Returns (passed, true error, mission)."""
-    sim, mission = run(layout, seed=seed, nudge=nudge)
+    sim, mission = run(layout, seed=seed)
     error = sim.block_error()
     if layout == "L4":
         passed = mission.result == "UNSOLVABLE" and mission.pushes == 0
@@ -51,24 +50,23 @@ def run_row(layout, nudge, seed):
 def sweep(runs):
     print(f"pass rates with every noise number multiplied ({runs} runs each)\n")
     print(f"{'test':10s}" + "".join(f"{f'x{f:g}':>8s}" for f in SWEEP))
-    for layout, nudge, _ in ROWS:
-        name = layout + (" nudge" if nudge else "")
+    for name, _ in ROWS:
         cells = []
         for factor in SWEEP:
             set_noise(factor)
-            passed = sum(run_row(layout, nudge, seed)[0] for seed in range(runs))
+            passed = sum(run_row(name, seed)[0] for seed in range(runs))
             cells.append(f"{passed}/{runs}")
         print(f"{name:10s}" + "".join(f"{c:>8s}" for c in cells), flush=True)
     set_noise(1.0)
 
 
 def placements():
-    """Every way to put the block, alone or with the obstacle, in the bottom room or corridor.
+    """Every way to put the block, alone or with the obstacle, in the left half of the maze.
 
     Correct means: deliver the block (ruler check), or say UNSOLVABLE without
     pushing when the planner, knowing the true cells, finds no plan.
     """
-    cells = [(c, r) for r in range(2) for c in range(5) if (c, r) != maze.START] + [(2, 2)]
+    cells = [(c, r) for r in range(maze.SIZE) for c in range(2)]
     cases = [(block, None) for block in cells] + list(itertools.permutations(cells, 2))
     right = 0
     for seed, (block, obstacle) in enumerate(cases):
@@ -92,7 +90,7 @@ def main():
     parser.add_argument("--csv", help="also save every run to this CSV file")
     parser.add_argument("--noise", type=float, default=1.0, help="multiply every noise number by this")
     parser.add_argument("--sweep", action="store_true", help="print pass rates at x1, x1.5, x2, and x3 noise")
-    parser.add_argument("--placements", action="store_true", help="try every box placement in the bottom room")
+    parser.add_argument("--placements", action="store_true", help="try every box placement in the left half")
     args = parser.parse_args()
     if args.sweep:
         sweep(args.runs)
@@ -103,11 +101,10 @@ def main():
     set_noise(args.noise)
 
     table, rows = [], []
-    for layout, nudge, bar in ROWS:
-        name = layout + (" nudge" if nudge else "")
+    for name, bar in ROWS:
         runs = []
         for seed in range(args.runs):
-            passed, error, mission = run_row(layout, nudge, seed)
+            passed, error, mission = run_row(name, seed)
             runs.append((passed, error, mission))
             rows.append({"test": name, "seed": seed, "passed": passed, "result": mission.result,
                          "true_error_cm": round(100 * error, 1), "pushes": mission.pushes,

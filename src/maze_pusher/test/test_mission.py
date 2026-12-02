@@ -3,38 +3,26 @@ from maze_pusher import maze
 from maze_pusher.sim.runner import run
 
 
-def check_done(layout, pushes, nudge=False):
-    sim, mission = run(layout, seed=0, nudge=nudge)
+def check_done(layout, pushes):
+    sim, mission = run(layout, seed=0)
     assert mission.result == "DONE", mission.events[-1]
     assert mission.pushes == pushes
     assert sim.block_error() < 0.05  # the ruler check
 
 
 def test_L1():
-    check_done("L1", pushes=2)
-
-
-def test_L2():
-    check_done("L2", pushes=4)
+    check_done("L1", pushes=1)
 
 
 def test_L3_moves_the_obstacle_first():
-    check_done("L3", pushes=5)
+    check_done("L3", pushes=2)
 
 
 def test_L4_says_unsolvable_without_pushing():
     sim, mission = run("L4", seed=0)
     assert mission.result == "UNSOLVABLE"
     assert mission.pushes == 0
-    assert sim.boxes["block"].x == maze.cell_center((2, 0))[0]
-
-
-def test_L5_stretch_layout():
-    check_done("L5", pushes=6)
-
-
-def test_nudge_replans():
-    check_done("L2", pushes=5, nudge=True)  # 1 east, then 1 west and 3 north after the nudge
+    assert (sim.boxes["block"].x, sim.boxes["block"].y) == maze.cell_center((0, 0))
 
 
 def test_block_already_in_target_but_off_center_finishes():
@@ -50,16 +38,17 @@ def test_block_already_in_target_but_off_center_finishes():
     assert "ruler" in mission.events[-1][1]
 
 
-def test_finds_a_box_hidden_behind_the_other_without_shoving_it():
-    # From the start cell the obstacle at (1, 0) hides the block at (2, 0). The
-    # robot must look from other cells, never walk blind into the block's cell,
-    # and then see that the block (against the bottom wall) can't be delivered.
-    maze.LAYOUTS["hidden"] = {"block": (2, 0), "obstacle": (1, 0)}
+def test_never_shoves_a_box_it_cannot_see():
+    # Along the middle row the obstacle at (1, 2) hides the block at (0, 2), and
+    # no other cell the robot can reach sees past it. The robot must never walk
+    # blind into an unseen cell, so it gives up without touching either box.
+    maze.LAYOUTS["hidden"] = {"block": (0, 2), "obstacle": (1, 2)}
     try:
         sim, mission = run("hidden", seed=4)
     finally:
         del maze.LAYOUTS["hidden"]
-    assert mission.result == "UNSOLVABLE", mission.events[-1]
+    assert mission.result == "FAILED", mission.events[-1]
     assert mission.pushes == 0
-    block = sim.boxes["block"]
-    assert (block.x, block.y) == maze.cell_center((2, 0))  # never touched
+    for name, cell in (("block", (0, 2)), ("obstacle", (1, 2))):
+        box = sim.boxes[name]
+        assert (box.x, box.y) == maze.cell_center(cell)  # never touched

@@ -167,7 +167,7 @@ class MazeSim:
         self.robot = Pose(x, y, theta)
 
     def place_box(self, name, x, y, psi=0.0):
-        """Move a box by hand, like the nudge test."""
+        """Move a box by hand, like a person sliding it."""
         self.boxes[name] = replace(self.boxes[name], x=x, y=y, psi=psi)
 
     # ---- Inside the simulator ----

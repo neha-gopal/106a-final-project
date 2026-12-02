@@ -6,7 +6,7 @@ Everything here follows the project plan (`docs/project_plan.pdf`). Section numb
 
 The robot is a careful pusher that never trusts its own pushes. It pushes a box one cell, backs off, looks at the box again, and only then decides what to do next. Everything else in this package supports that loop.
 
-The maze is a 5×5 grid of 40 cm cells: a bottom room, a top room, and a one-cell corridor between them. The target is the cell just above the corridor. There are two boxes, each with the same ArUco tag on all four sides. The **block** is the box we deliver, and the **obstacle** may be in the way. The robot always starts in the bottom-left cell, (0, 0), facing east.
+The maze is a 4×4 grid of 16 inch (40.64 cm) cells with one-cell-wide corridors, drawn at the top of `maze.py`. The robot always starts in the gap in the bottom wall, cell (2, 0), facing east. The target is cell (1, 0), in the bottom-left corner area, and the only way to push the block into it is south from (1, 1). There are two 2 inch boxes, each with the same ArUco tag on all four sides. The **block** is the box we deliver, and the **obstacle** may be in the way.
 
 ## What talks to what in ROS
 
@@ -43,7 +43,7 @@ Because the robot looks again after every push, random errors like these don't b
 
 What the simulator can't show us, from most to least risky:
 
-1. **Errors that shift every measurement the same way.** Examples are a camera position that's 2 cm off, a map that's slightly rotated relative to the grid, or a maze built with cells that aren't really 40 cm. Looking again can't catch these, because every look is wrong in the same direction. The robot would report DONE while the box is really 5 cm off. Session 1 in `docs/ROBOT_DAY.md` exists to measure these.
+1. **Errors that shift every measurement the same way.** Examples are a camera position that's 2 cm off, a map that's slightly rotated relative to the grid, or a maze built with cells that aren't really 16 inches. Looking again can't catch these, because every look is wrong in the same direction. The robot would report DONE while the box is really 5 cm off. Session 1 in `docs/ROBOT_DAY.md` exists to measure these.
 2. **Real box physics.** Friction varies, a box can catch on floor tape, and cardboard walls move when bumped.
 3. **AMCL in a small maze.** Real AMCL can jump or settle on the wrong pose, especially in a small maze that looks similar in several directions.
 4. **The camera.** Autofocus blur, lighting, and motion blur.
@@ -93,7 +93,7 @@ You present this code, and the questions will test whether you understand it. Yo
 
 **Never trusting contact (mission.py).** A box can't be seen while it is being pushed. So each push moves it one cell only, then the robot backs up and measures it again, using only detections from after the back-up started. Every surprise becomes a re-measure and a replan, never a guess.
 
-**Finding a hidden box (mission.py, `_next_lookout`).** One box can hide the other from the start cell. For example, the obstacle at (1, 0) hides a block at (2, 0). Driving over to look is risky, because the robot might drive into the hidden box and shove it without knowing. So the search works like walking through a dark room, using three rules. First, after turning in place without seeing the box, the open cells right next to the robot must be empty, because a box that close would have been seen. Those cells are safe. Second, the robot walks only through safe cells. Third, it looks again from the safe cell closest to where the search started, so it searches outward in rings, at most `MAX_LOOKOUTS` times. In the simulator this finds both boxes in all 100 ways of placing one or two boxes in the bottom room and corridor, and it never touches a box it hasn't seen. The old version looked from two fixed cells and shoved the hidden box.
+**Finding a hidden box (mission.py, `_next_lookout`).** One box can hide the other. For example, along the middle row the obstacle at (1, 2) hides a block at (0, 2). Driving over to look is risky, because the robot might drive into the hidden box and shove it without knowing. So the search works like walking through a dark room, using three rules. First, after turning in place without seeing the box, the open cells right next to the robot must be empty, because a box that close would have been seen. Those cells are safe. Second, the robot walks only through safe cells. Third, it looks again from the safe cell closest to where the search started, so it searches outward in rings, at most `MAX_LOOKOUTS` times. In the 4×4 maze a hidden box often can't be seen from any other cell, so the robot then stops with FAILED. Either way, it never touches a box it hasn't seen. The old version looked from two fixed cells and shoved the hidden box.
 
 ## Testing
 
@@ -102,4 +102,4 @@ pip install pytest numpy matplotlib
 python3 -m pytest src/maze_pusher/test
 ```
 
-The tests cover the plan's whole Section 9 table: the planner's push counts, and full simulated runs of L1, L2, L3, L4, and the nudge test. They also cover the stretch layout L5, and a box hidden behind the other one. Run them before every pull request.
+The tests cover the test table: the planner's push counts, and full simulated runs of L1, L3, and L4. The old L2, L5, and nudge tests are gone, because the 4×4 maze has no room for them. Run them before every pull request.
