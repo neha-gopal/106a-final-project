@@ -26,7 +26,7 @@ MARKER_SIZE = 0.05        # only used for tag IDs outside 1-11
 
 # ---- Robot and boxes ----
 BODY_FRONT = 0.04         # front of the robot body ahead of base_link
-BOX_SIZE = 0.20           # box width; each tag is centered on a side
+BOX_SIZE = 0.0508         # box width, 2 inches; each tag is centered on a side
 
 # ---- Driving (plan Section 7) ----
 WALK_SPEED = 0.15         # m/s between pushes

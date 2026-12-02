@@ -7,12 +7,12 @@ Robot time is short (3 future hours per team), so do everything you can before t
 1. Pull `main` and build on a lab computer. Then check that the whole system runs there against the simulator, with no robot:
 
    ```bash
-   ros2 launch maze_pusher sim.launch.py layout:=L2 mission:=true
+   ros2 launch maze_pusher sim.launch.py layout:=L1 mission:=true
    ```
 
    The mission should print its plan and finish with `DONE` after about 90 seconds. If it doesn't, fix that first. It is much cheaper than finding it on robot time.
 
-2. Build the maze to the plan's measurements: 40 cm cells, walls at least 25 cm tall, and every wall position marked with floor tape. Mark each cell center with a small cross of tape. You will place boxes and the robot on these crosses.
+2. Build the maze from the drawing at the top of `src/maze_pusher/maze_pusher/maze.py`: a 4×4 grid of 16 inch cells, walls at least 25 cm tall, and every wall position marked with floor tape. Mark each cell center with a small cross of tape. You will place boxes and the robot on these crosses.
 
 3. Print the tags. Each box carries the **same tag ID on all four sides**. The staff tag detector ignores `marker_size` for IDs 1 to 11: it always treats IDs 1–5 and 11 as 50 mm tags, and IDs 6–10 as 150 mm tags. So use one of these two pairs, and set `BLOCK_TAG` and `OBSTACLE_TAG` in `src/maze_pusher/maze_pusher/settings.py` to match.
 
@@ -45,7 +45,7 @@ ros2 run tf2_ros tf2_echo base_link ar_marker_1
 
 The `x` value is measured from `base_link` (midway between the wheels), not from the lens, so measure the tape from there too. It should match to within a centimeter or two. If every distance is off by about 3 times, the tag ID and tag size don't match (see the table above). If the image blurs while the camera refocuses, turn autofocus off with `v4l2-ctl`, as the plan says. While you're here, note the closest and farthest distances where the tag still reads.
 
-**3. Make the map.** Take both boxes out. Put the robot on the center of cell (0,0) facing east. Start mapping with Lab 4's launch file and drive slowly through every room and the corridor:
+**3. Make the map.** Take both boxes out. Put the robot on the center of cell (2,0), in the gap in the bottom wall, facing east. Start mapping with Lab 4's launch file and drive slowly through every corridor:
 
 ```bash
 ros2 launch turtlebot_controller slam_launch.py
@@ -67,7 +67,7 @@ colcon build --packages-select maze_pusher
 
 Either way, rebuild after saving the map. The launch file loads the map from the installed copy, so a map saved without a rebuild isn't found.
 
-**4. Check that the map lines up with the grid.** Start everything, with the robot back on cell (0,0) facing east:
+**4. Check that the map lines up with the grid.** Start everything, with the robot back on cell (2,0) facing east:
 
 ```bash
 ros2 launch maze_pusher robot.launch.py robot:=<robot name>
@@ -85,7 +85,7 @@ Open RViz (`rviz2`), set the fixed frame to `map`, and add a Map display (`/map`
 ## Every run
 
 1. Put the boxes on their taped cell centers for the layout (the plan's Section 9 table, or `LAYOUTS` in `maze.py`).
-2. Put the robot on the center of cell (0,0), facing east.
+2. Put the robot on the center of cell (2,0), facing east.
 3. Terminal 1: `ros2 launch maze_pusher robot.launch.py robot:=<robot name>`
 4. Terminal 2, to record everything for later:
 
@@ -93,13 +93,13 @@ Open RViz (`rviz2`), set the fixed frame to `map`, and add a Map display (`/map`
    ros2 bag record -o ~/maze_pusher_logs/run_L2_01 /tf /tf_static /scan /odom /cmd_vel /aruco_markers /amcl_pose /maze_pusher/markers
    ```
 
-5. Terminal 3: `ros2 run maze_pusher mission --ros-args -p layout:=L2`
+5. Terminal 3: `ros2 run maze_pusher mission --ros-args -p layout:=L1`
 6. Ctrl-C in terminal 3 stops the robot at any time, and still saves that run's log as STOPPED. Keep a hand near the robot anyway, the first few times you try this.
 7. When it finishes, measure the block's center against the floor tape with a ruler and write it down. A run passes if it is within 5 cm. Copy the CSV log from `~/maze_pusher_logs/` into `results/`. Put the rosbag (also in `~/maze_pusher_logs/`) and the video in the team Drive folder.
 
 For the videos, record one uncut run per layout with RViz's view of the plan inset in a corner (plan Section 9).
 
-**Volunteer runs (stretch tier).** The robot never reads where the boxes are from the layout; it finds them itself. The layout name only tells it whether an obstacle is in play, and it names the log file. So for boxes placed by a volunteer, use `layout:=L2` for the block alone, or `layout:=L3` with the obstacle, and then rename the log. The robot will deliver the block or say UNSOLVABLE without pushing; both count as correct.
+**Volunteer runs (stretch tier).** The robot never reads where the boxes are from the layout; it finds them itself. The layout name only tells it whether an obstacle is in play, and it names the log file. So for boxes placed by a volunteer, use `layout:=L1` for the block alone, or `layout:=L3` with the obstacle, and then rename the log. The robot will deliver the block or say UNSOLVABLE without pushing; both count as correct.
 
 ## If something goes wrong
 

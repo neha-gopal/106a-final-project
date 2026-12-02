@@ -1,6 +1,6 @@
 """ROS node that runs our mission, on the real TurtleBot or against the simulator node.
 
-    ros2 run maze_pusher mission --ros-args -p layout:=L2
+    ros2 run maze_pusher mission --ros-args -p layout:=L1
     ros2 run maze_pusher mission --ros-args -p mode:=measure   # just print box estimates
 
 Reads   TF odom -> base_link (wheel odometry), TF map -> base_link (AMCL),
@@ -229,7 +229,7 @@ class MissionNode(Node):
         array.markers.append(path)
 
         text = marker(5, Marker.TEXT_VIEW_FACING, (0.0, 0.0, 0.0, 1.0), (0.0, 0.0, 0.08))
-        text.pose.position = point(maze.CELL * 2, maze.CELL * 5, 0.2)
+        text.pose.position = point(maze.CELL * (maze.SIZE - 1) / 2, maze.CELL * maze.SIZE, 0.2)
         text.text = f"{self.layout}: {self.mission.state}  pushes {self.mission.pushes}"
         array.markers.append(text)
         self.marker_pub.publish(array)

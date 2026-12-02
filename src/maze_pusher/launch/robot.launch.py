@@ -2,7 +2,7 @@
 
 Start the robot as in Lab 4 first. Then:
     ros2 launch maze_pusher robot.launch.py robot:=apple
-    ros2 run maze_pusher mission --ros-args -p layout:=L2     # in a second terminal
+    ros2 run maze_pusher mission --ros-args -p layout:=L1     # in a second terminal
 
 Check `ros2 topic list` first. If the camera is on /apple/image_raw, pass
 robot:=apple as above. If it is just /image_raw, leave robot:= out. (Lab 4:

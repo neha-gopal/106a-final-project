@@ -1,15 +1,18 @@
 import math
 import random
 
+from maze_pusher import settings
 from maze_pusher.box_estimator import TagDetection, estimate
+
+HALF = settings.BOX_SIZE / 2
 
 
 def tag_on_side(box_x, box_y, psi, side, tag_id=1, stamp=0.0, noise=0.0, rng=random):
     """A detection of the tag on one side of a box (side 0..3)."""
     a = psi + side * math.pi / 2
     return TagDetection(tag_id,
-                        box_x + 0.1 * math.cos(a) + rng.gauss(0, noise),
-                        box_y + 0.1 * math.sin(a) + rng.gauss(0, noise),
+                        box_x + HALF * math.cos(a) + rng.gauss(0, noise),
+                        box_y + HALF * math.sin(a) + rng.gauss(0, noise),
                         a + rng.gauss(0, 3 * noise), stamp)
 
 
