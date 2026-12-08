@@ -25,6 +25,7 @@ setup(
             'mission = maze_pusher.mission_node:main',
             'sim = maze_pusher.sim_node:main',
             'make_map = maze_pusher.make_map:main',
+            'fill_map = maze_pusher.fill_map:main',
         ],
     },
 )
