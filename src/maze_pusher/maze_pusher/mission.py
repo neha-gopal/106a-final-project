@@ -17,7 +17,7 @@ import math
 
 from maze_pusher import box_estimator, maze, planner, settings
 from maze_pusher.geometry import Pose, compose, invert, wrap
-from maze_pusher.motion import BackUp, Straight, Turn, Wait
+from maze_pusher.motion import BackUp, Straight, Turn, Wait, rear_gap
 
 TAGS = {"block": settings.BLOCK_TAG, "obstacle": settings.OBSTACLE_TAG}
 
@@ -499,14 +499,26 @@ class Mission:
                             lambda: BackUp(self.odom, distance, self._wall_behind)))
 
     def _wall_behind(self):
-        """True if the LiDAR sees a wall within WALL_STOP of the robot's back.
+        """True if a wall is within WALL_STOP of the robot's back.
 
-        On 12/5 the robot backed into a wall it couldn't see. Stopping short is
-        always safe: the next step either sees the box from here or replans.
+        On 12/5 the robot backed into a wall it couldn't see. Two checks, and
+        the nearer wall wins. The LiDAR sees the real walls, but nothing closer
+        than 16 cm, so it misses a wall that is already under 5 cm behind the
+        back. The maze layout says where the walls are, seen from where AMCL
+        says the robot is (each wall point moved into base_link). AMCL can be
+        a few cm off sideways, which would put a corridor's side wall behind
+        the robot, so the layout check only counts walls near the middle of
+        its back. Stopping short is always safe: the next step either sees the
+        box from here or replans.
         """
-        if self.rear_gap >= settings.WALL_STOP:
+        g = self.grid_pose()
+        c, s = math.cos(g.theta), math.sin(g.theta)
+        known = rear_gap([(c * (x - g.x) + s * (y - g.y), -s * (x - g.x) + c * (y - g.y))
+                          for x, y in maze.WALL_POINTS], side=-settings.MAP_SIDE_ERROR)
+        gap = min(self.rear_gap, known)
+        if gap >= settings.WALL_STOP:
             return False
-        self._event(f"wall {100 * self.rear_gap:.0f} cm behind the robot: stopped backing up")
+        self._event(f"wall {100 * gap:.0f} cm behind the robot: stopped backing up")
         return True
 
     def _queue_wait(self, seconds):

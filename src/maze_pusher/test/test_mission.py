@@ -1,4 +1,6 @@
 """Whole runs of our mission in the simulator: the plan's test table (Section 9)."""
+import pytest
+
 from maze_pusher import maze
 from maze_pusher.sim.runner import run
 
@@ -20,18 +22,22 @@ def test_L3_moves_the_obstacle_first():
     check_done("L3", pushes=2)
 
 
-def test_mission_back_up_stops_at_a_wall():
-    # The mission's own back-up (as after a push or a timeout) listens to the LiDAR.
+@pytest.mark.parametrize("gap", [0.25, 0.03])
+def test_mission_back_up_stops_at_a_wall(gap):
+    # The mission's own back-up (as after a push or a timeout) stops for a wall
+    # behind: seen by the LiDAR from 25 cm, or from the maze layout at 3 cm,
+    # where the LiDAR can't see it.
     from maze_pusher import settings
     from maze_pusher.motion import rear_gap
     from maze_pusher.sim import runner
     sim, mission = runner.make("empty", seed=0)
     x, y = maze.cell_center(maze.START)  # wall to the west
-    sim.place_robot(x + 0.15, y, 0.0)
+    wall = x - maze.CELL / 2 + 0.005  # west wall's east face
+    sim.place_robot(wall + settings.BODY_BACK + gap, y, 0.0)
     sim.step(0.5)
     mission._queue_back_up(0.30)
     hit, next_control = False, sim.time
-    while sim.time < 8.0:
+    while sim.time < 8.0 and mission.state == "LOCALIZE":  # it moves on once the back-up ends
         if sim.time >= next_control:
             next_control += runner.CONTROL_PERIOD
             sim.cmd_vel(*mission.update(sim.time, sim.odom(), sim.amcl_pose(), sim.tag_detections(),
@@ -40,7 +46,7 @@ def test_mission_back_up_stops_at_a_wall():
         hit = hit or sim.stuck
     assert not hit
     assert any("stopped backing up" in text for _, text in mission.events)
-    assert rear_gap(sim.lidar_points()) < settings.WALL_STOP
+    assert sim.robot.x - settings.BODY_BACK - wall < settings.WALL_STOP + 0.03  # AMCL's pose is a little off
 
 
 def test_L4_says_unsolvable_without_pushing():

@@ -98,6 +98,19 @@ def _wall_edges():
 WALL_EDGES = _wall_edges()
 
 
+def _wall_points(step=0.01):
+    """Points every step meters along every wall, grid frame."""
+    points = []
+    for a, b in WALLS:
+        (xa, ya), (xb, yb) = corner_point(a), corner_point(b)
+        n = round(math.hypot(xb - xa, yb - ya) / step)
+        points += [(xa + (xb - xa) * k / n, ya + (yb - ya) * k / n) for k in range(n + 1)]
+    return points
+
+
+WALL_POINTS = _wall_points()  # the walls as dots, so the back-up check can treat them like LiDAR points
+
+
 def inside(cell):
     return 0 <= cell[0] < SIZE and 0 <= cell[1] < SIZE
 
