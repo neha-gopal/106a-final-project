@@ -27,6 +27,8 @@ MARKER_SIZE = 0.05        # only used for tag IDs outside 1-11
 
 # ---- Robot and boxes ----
 BODY_FRONT = 0.04         # front of the robot body ahead of base_link
+BODY_BACK = 0.098         # back of the robot body behind base_link (the caster end)
+BODY_HALF_WIDTH = 0.089   # half the robot's width, wheels included
 BOX_SIZE = 0.0508         # box width, 2 inches; each tag is centered on a side
 
 # ---- Driving (plan Section 7) ----
@@ -63,3 +65,7 @@ ODOM_TIMEOUT = 0.5        # s; if odometry stops updating this long, stop the ro
 MAX_PUSHES = 20           # stop with FAILED after this many pushes and top-ups
 MAX_TOPUPS = 2            # top-up pushes allowed in a row on one box
 RECOVER_BACKUP = 0.10     # back up this far when a move times out or a box can't be seen
+WALL_STOP = 0.12          # stop backing up when the LiDAR sees a wall this close behind the robot's back.
+                          # Keep it over 0.10: the LDS-02 LiDAR can't see anything nearer than 16 cm, which is 9.4 cm straight behind
+                          # the back. Its slanted beams still see a flat wall down to 5 cm, so a back-up toward a wall always stops,
+                          # but one that starts with a wall already under 5 cm behind can't see it

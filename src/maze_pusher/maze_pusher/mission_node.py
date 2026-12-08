@@ -35,12 +35,14 @@ from rclpy.signals import SignalHandlerOptions
 from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
 from rclpy.duration import Duration
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from ros2_aruco_interfaces.msg import ArucoMarkers
+from sensor_msgs.msg import LaserScan
 from tf2_ros import Buffer, TransformException, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
 
-from maze_pusher import box_estimator, frames, maze, settings
+from maze_pusher import box_estimator, frames, maze, motion, settings
 from maze_pusher.box_estimator import TagDetection
 from maze_pusher.geometry import Pose
 from maze_pusher.mission import NEXT_CELL_VISIBLE, TAGS, Mission
@@ -74,6 +76,7 @@ class MissionNode(Node):
         self.marker_pub = self.create_publisher(MarkerArray, "/maze_pusher/markers", 10)
         self.create_subscription(ArucoMarkers, "/aruco_markers", self.on_markers, 10)
         self.create_subscription(PoseWithCovarianceStamped, "/amcl_pose", self.on_amcl_pose, 10)
+        self.create_subscription(LaserScan, "/scan", self.on_scan, qos_profile_sensor_data)
 
         self.t0 = self.get_clock().now()
         self.pending = []           # (arrival time, marker message) waiting for their TF
@@ -84,6 +87,7 @@ class MissionNode(Node):
         self.slam_since = None      # when SLAM's first map pose arrived
         self.last_odom_stamp = None
         self.last_odom_change = 0.0
+        self.rear_gap, self.rear_gap_time = math.inf, -math.inf  # from the latest LiDAR scan
         self.next_print = 2.0
         self.create_timer(CONTROL_PERIOD, self.tick)
         self.create_timer(0.5, self.publish_markers)
@@ -100,6 +104,26 @@ class MissionNode(Node):
 
     def on_markers(self, msg):
         self.pending.append((self.seconds(), msg))
+
+    def on_scan(self, msg):
+        """Find how far the nearest wall is behind the robot's back (motion.rear_gap).
+
+        Each reading is a distance r at an angle a in the LiDAR's frame. TF says
+        where the LiDAR sits on the robot, so the point in base_link is the
+        LiDAR's position plus r in direction (LiDAR yaw + a).
+        """
+        try:
+            tf = self.lookup("base_link", msg.header.frame_id).transform
+        except TransformException:
+            return
+        q = tf.rotation
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        points = []
+        for i, r in enumerate(msg.ranges):
+            if msg.range_min <= r <= msg.range_max:  # 0, inf, and NaN mean "no reading"
+                a = yaw + msg.angle_min + i * msg.angle_increment
+                points.append((tf.translation.x + r * math.cos(a), tf.translation.y + r * math.sin(a)))
+        self.rear_gap, self.rear_gap_time = motion.rear_gap(points), self.seconds()
 
     def lookup(self, parent, child, stamp=None):
         when = Time() if stamp is None else Time.from_msg(stamp)
@@ -224,7 +248,8 @@ class MissionNode(Node):
             log.warning("odometry stopped updating; stopped until it comes back", throttle_duration_sec=2.0)
             self.cmd_pub.publish(Twist())
             return
-        v, w = self.mission.update(t, odom, map_pose, detections)
+        rear_gap = self.rear_gap if t - self.rear_gap_time < 1.0 else math.inf  # an old scan says nothing
+        v, w = self.mission.update(t, odom, map_pose, detections, rear_gap)
         cmd = Twist()
         cmd.linear.x, cmd.angular.z = float(v), float(w)
         self.cmd_pub.publish(cmd)

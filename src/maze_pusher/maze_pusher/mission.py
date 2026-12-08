@@ -9,8 +9,9 @@ short push, replan, or stop. Every problem leads either to a re-measure and
 replan or to a logged stop, never to a guess.
 
 There is no ROS in here. Call update() about 20 times a second with the
-robot's odometry pose, its map pose (AMCL), and any new tag detections, and
-send back the (v, w) it returns. The ROS node and the simulator both do this.
+robot's odometry pose, its map pose (AMCL), any new tag detections, and the
+gap the LiDAR sees behind the robot, and send back the (v, w) it returns.
+The ROS node and the simulator both do this.
 """
 import math
 
@@ -70,12 +71,13 @@ class Mission:
         self._check_since = 0.0
         self._extra_backups = 0
         self._search_since = 0.0
+        self.rear_gap = math.inf      # m from the robot's back to the nearest wall behind it (LiDAR)
 
     # ---- Called every control tick ----
 
-    def update(self, t, odom, map_pose, detections=()):
+    def update(self, t, odom, map_pose, detections=(), rear_gap=math.inf):
         dt = min(max(0.0, t - self.time), 0.2) if self.time else 0.05  # a held-up tick doesn't skip ahead
-        self.time, self.odom, self.map_pose = t, odom, map_pose
+        self.time, self.odom, self.map_pose, self.rear_gap = t, odom, map_pose, rear_gap
         self._detections.extend(detections)
         self._detections = [d for d in self._detections if d.stamp > t - 15.0]
         if self.result:
@@ -493,7 +495,19 @@ class Mission:
         self._steps.append((length_guess / speed + 5.0, make))
 
     def _queue_back_up(self, distance):
-        self._steps.append((distance / settings.BACKUP_SPEED * 2 + 3.0, lambda: BackUp(self.odom, distance)))
+        self._steps.append((distance / settings.BACKUP_SPEED * 2 + 3.0,
+                            lambda: BackUp(self.odom, distance, self._wall_behind)))
+
+    def _wall_behind(self):
+        """True if the LiDAR sees a wall within WALL_STOP of the robot's back.
+
+        On 12/5 the robot backed into a wall it couldn't see. Stopping short is
+        always safe: the next step either sees the box from here or replans.
+        """
+        if self.rear_gap >= settings.WALL_STOP:
+            return False
+        self._event(f"wall {100 * self.rear_gap:.0f} cm behind the robot: stopped backing up")
+        return True
 
     def _queue_wait(self, seconds):
         self._steps.append((seconds + 1.0, lambda: Wait(seconds)))

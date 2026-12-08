@@ -1,9 +1,9 @@
 """The motions, tried in the simulator."""
 import math
 
-from maze_pusher import maze
+from maze_pusher import maze, settings
 from maze_pusher.geometry import Pose
-from maze_pusher.motion import BackUp, Straight, Turn
+from maze_pusher.motion import BackUp, Straight, Turn, rear_gap
 from maze_pusher.sim.world import DT, MazeSim
 
 
@@ -49,3 +49,30 @@ def test_back_up_keeps_its_heading():
     assert run(sim, BackUp(Pose(start.x, start.y, start.theta), 0.3))
     assert abs(math.degrees(sim.robot.theta)) < 2
     assert abs(sim.robot.x - (x - 0.3)) < 0.02
+
+
+def test_back_up_stops_before_a_wall_the_lidar_sees():
+    sim = MazeSim("empty", seed=0)
+    x, y = maze.cell_center(maze.START)  # the start cell has a wall to the west
+    sim.place_robot(x + 0.15, y, 0.0)
+    sim.step(0.5)  # let a scan come in
+    start = sim.odom()
+    wall_behind = lambda: rear_gap(sim.lidar_points()) < settings.WALL_STOP
+    back_up, hit = BackUp(start, 0.30, wall_behind), False
+    for _ in range(int(10 / DT)):
+        if back_up.done:
+            break
+        sim.cmd_vel(*back_up.step(sim.odom(), DT))
+        sim.step()
+        hit = hit or sim.stuck
+    assert back_up.done and not hit
+    gap = rear_gap(sim.lidar_points())
+    assert 0.06 < gap < settings.WALL_STOP
+    assert math.hypot(sim.odom().x - start.x, sim.odom().y - start.y) < 0.25  # stopped well short of 0.30
+
+
+def test_rear_gap_only_counts_points_the_robot_would_back_into():
+    back, half = settings.BODY_BACK, settings.BODY_HALF_WIDTH
+    assert rear_gap([]) == math.inf
+    assert rear_gap([(0.3, 0.0), (0.0, 0.2), (-0.05, 0.0), (-back - 0.1, half + 0.05)]) == math.inf  # ahead, beside, inside, off to the side
+    assert abs(rear_gap([(-back - 0.20, 0.0), (-back - 0.07, half), (-back - 0.30, -0.05)]) - 0.07) < 1e-9

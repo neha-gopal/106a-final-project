@@ -33,7 +33,7 @@ The **mission node** (`mission_node.py`, which wraps `mission.py`) runs 20 times
    - The box ended up in a different cell: throw the plan away and replan from what it sees.
    - The block is on the target within 5 cm: finish DONE.
 
-**When something goes wrong, the robot doesn't guess.** If a push takes too long, it stops and checks the box. If any other move takes too long, it backs up 10 cm and replans. A lost box starts a new search, and after three search rounds the run ends as FAILED. A block that stays rotated more than 15° after a push meant to square it also ends the run as FAILED. Every run, finished or stopped, saves a CSV log for `results/`.
+**When something goes wrong, the robot doesn't guess.** If a push takes too long, it stops and checks the box. If any other move takes too long, it backs up 10 cm and replans. The camera faces forward, so a back-up is the one move the robot makes blind; the LiDAR watches behind it, and a back-up stops early if a wall is within 12 cm of the robot's back (`WALL_STOP`). A lost box starts a new search, and after three search rounds the run ends as FAILED. A block that stays rotated more than 15° after a push meant to square it also ends the run as FAILED. Every run, finished or stopped, saves a CSV log for `results/`.
 
 ## The simulator versus the real robot
 
@@ -59,7 +59,7 @@ After Session 1, put the measured numbers into the CAPITAL constants at the top 
 | [maze.py](maze_pusher/maze.py) | The maze: cells, walls, target, the L1–L4 layouts, and the map-to-grid offset. | 4, 5 |
 | [planner.py](maze_pusher/planner.py) | A* over (robot cell, block cell, obstacle cell). Walks cost 1, pushes cost 3. | 6 |
 | [box_estimator.py](maze_pusher/box_estimator.py) | Tag detections to box center, rotation, and cell, using the median of fresh detections. | 5 |
-| [motion.py](maze_pusher/motion.py) | Turn in place, drive straight with the point-offset law, back up holding the heading. | 5, 7 |
+| [motion.py](maze_pusher/motion.py) | Turn in place, drive straight with the point-offset law, back up holding the heading (stopping if the LiDAR sees a wall behind). | 5, 7 |
 | [mission.py](maze_pusher/mission.py) | The state machine that runs the whole task, plus the after-push checks. | 7, 8 |
 | [frames.py](maze_pusher/frames.py) | Camera and tag rotations: camera frame to map frame, flattened onto the floor. | 5 |
 | [mission_node.py](maze_pusher/mission_node.py) | ROS wrapper: TF and `/aruco_markers` in, `/cmd_vel` out, CSV log, RViz markers. | 8 |

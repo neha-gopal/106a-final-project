@@ -1,8 +1,8 @@
 """A small 2D simulator of our TurtleBot3 Burger pushing boxes in the maze.
 
 This is not Gazebo. It models only what our code needs: driving, bumping into
-walls, pushing boxes, wheel odometry, an AMCL-style map pose, and ArUco tag
-detections. Units are meters, seconds, and radians. Positions inside the
+walls, pushing boxes, wheel odometry, an AMCL-style map pose, ArUco tag
+detections, and a LiDAR that sees the walls. Units are meters, seconds, and radians. Positions inside the
 simulator are in the grid frame (see maze.py); what it reports to our code
 is in the map and odom frames, like the real robot.
 
@@ -27,7 +27,14 @@ MAX_V = 0.22                     # m/s
 MAX_W = 2.84                     # rad/s
 MAX_ACCEL = 1.0                  # m/s^2
 MAX_ALPHA = 5.0                  # rad/s^2
-BODY = rectangle(-0.098, settings.BODY_FRONT, -0.089, 0.089)  # footprint around base_link
+BODY = rectangle(-settings.BODY_BACK, settings.BODY_FRONT,
+                 -settings.BODY_HALF_WIDTH, settings.BODY_HALF_WIDTH)  # footprint around base_link
+
+# LiDAR (LDS-02). It sits above the boxes, so it only sees walls.
+LIDAR_X = -0.032                 # base_scan is 3.2 cm behind base_link
+LIDAR_RANGE = (0.16, 3.5)        # m; nearer or farther gives no reading
+LIDAR_BEAMS = 360                # one reading per degree, counterclockwise from straight ahead
+LIDAR_RATE = 5                   # scans per second
 
 # Camera
 CAMERA_MOUNT = rectangle(settings.BODY_FRONT, settings.CAMERA_X + 0.01, -0.02, 0.02)  # hits walls, passes over low boxes
@@ -105,6 +112,8 @@ class MazeSim:
         self.pushing = False
         self.stuck = False
         self.walls = [wall_polygon(a, b) for a, b in maze.WALLS]
+        self._wall_start = np.array([maze.corner_point(a) for a, b in maze.WALLS])
+        self._wall_end = np.array([maze.corner_point(b) for a, b in maze.WALLS])
         self.boxes = {}
         setup = maze.LAYOUTS[layout]
         for name, tag in (("block", settings.BLOCK_TAG), ("obstacle", settings.OBSTACLE_TAG)):
@@ -112,12 +121,14 @@ class MazeSim:
                 x, y = maze.cell_center(setup[name])
                 self.boxes[name] = Box(name, x, y, 0.0, tag)
         self.last_image = []                  # tags in the latest image, for the viewer
+        self.last_scan = np.full(LIDAR_BEAMS, math.inf)  # latest LiDAR ranges; inf = no reading
         self._cmd = (0.0, 0.0)
         self._odom = Pose(0.0, 0.0, 0.0)
         self._odom_scale = 1 + self.rng.normal(0, ODOM_SCALE_STD, size=2)
         self._amcl_error = np.zeros(3)
         self._next_amcl = 0.0
         self._next_image = 0.0
+        self._next_scan = 0.0
         self._unread = []
         self._unread_camera = []
 
@@ -152,6 +163,13 @@ class MazeSim:
         """Tags seen since the last call, oldest first, in the map frame (TagDetection)."""
         unread, self._unread = self._unread, []
         return unread
+
+    def lidar_points(self):
+        """The latest LiDAR readings as (x, y) points around base_link, like /scan moved by TF."""
+        angles = np.arange(LIDAR_BEAMS) * 2 * math.pi / LIDAR_BEAMS
+        ok = np.isfinite(self.last_scan)
+        r, a = self.last_scan[ok], angles[ok]
+        return list(zip(LIDAR_X + r * np.cos(a), r * np.sin(a)))
 
     def camera_tags(self):
         """The same tags relative to the robot (CameraTag), for the ROS simulator node."""
@@ -239,6 +257,26 @@ class MazeSim:
         if self.time >= self._next_image:
             self._next_image += 1.0 / CAMERA_RATE
             self.last_image = self._take_image()
+        if self.time >= self._next_scan:
+            self._next_scan += 1.0 / LIDAR_RATE
+            self.last_scan = self._scan()
+
+    def _scan(self):
+        """Cast one ray per beam and keep the nearest wall each one hits (wall center lines, no noise)."""
+        r = self.robot
+        origin = np.array([r.x + LIDAR_X * math.cos(r.theta), r.y + LIDAR_X * math.sin(r.theta)])
+        angles = r.theta + np.arange(LIDAR_BEAMS) * 2 * math.pi / LIDAR_BEAMS
+        d = np.stack([np.cos(angles), np.sin(angles)], axis=1)[:, None, :]  # beams x 1 x 2
+        a, e = self._wall_start - origin, self._wall_end - self._wall_start  # walls x 2
+        # Solve origin + t d = start + u e for every beam and wall (2D cross products).
+        denom = d[..., 0] * e[:, 1] - d[..., 1] * e[:, 0]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = (a[:, 0] * e[:, 1] - a[:, 1] * e[:, 0]) / denom
+            u = (a[:, 0] * d[..., 1] - a[:, 1] * d[..., 0]) / denom
+        t = np.where((denom != 0) & (t > 0) & (u >= 0) & (u <= 1), t - WALL_THICKNESS / 2, math.inf)
+        ranges = t.min(axis=1)
+        ranges[(ranges < LIDAR_RANGE[0]) | (ranges > LIDAR_RANGE[1])] = math.inf
+        return ranges
 
     def _take_image(self):
         if abs(self.w) > BLUR_TURN_RATE:

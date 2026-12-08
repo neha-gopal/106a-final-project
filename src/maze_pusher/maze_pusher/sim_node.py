@@ -6,7 +6,7 @@ frames as the real robot, so the mission node can't tell the difference.
 Reads   /cmd_vel
 Sends   TF map -> odom and /amcl_pose (like AMCL), TF odom -> base_link (like the wheels),
         /odom, /aruco_markers (tag poses in the camera frame, like ros2_aruco),
-        /sim/truth (where things really are, for RViz)
+        /scan and TF base_link -> base_scan (like the LiDAR), /sim/truth (where things really are, for RViz)
 The base_link -> camera transform comes from the launch file, as on the robot.
 """
 import math
@@ -17,13 +17,14 @@ from geometry_msgs.msg import Point, Pose as PoseMsg, PoseWithCovarianceStamped,
 from nav_msgs.msg import Odometry
 from rclpy.duration import Duration
 from rclpy.node import Node
+from sensor_msgs.msg import LaserScan
 from ros2_aruco_interfaces.msg import ArucoMarkers
-from tf2_ros import TransformBroadcaster
+from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 from visualization_msgs.msg import Marker, MarkerArray
 
 from maze_pusher import frames, maze, settings
 from maze_pusher.geometry import Pose, compose, invert
-from maze_pusher.sim.world import BODY, DT, MazeSim
+from maze_pusher.sim.world import BODY, DT, LIDAR_BEAMS, LIDAR_RANGE, LIDAR_RATE, LIDAR_X, MazeSim
 
 
 def quaternion(yaw):
@@ -46,10 +47,15 @@ class SimNode(Node):
         self.tag_pub = self.create_publisher(ArucoMarkers, "/aruco_markers", 10)
         self.truth_pub = self.create_publisher(MarkerArray, "/sim/truth", 10)
         self.amcl_pub = self.create_publisher(PoseWithCovarianceStamped, "/amcl_pose", 10)
+        self.scan_pub = self.create_publisher(LaserScan, "/scan", 10)
+        self.static_tf = StaticTransformBroadcaster(self)
+        self.static_tf.sendTransform(self.transform(self.get_clock().now().to_msg(), "base_link", "base_scan",
+                                                    Pose(LIDAR_X, 0.0, 0.0)))
         self.create_subscription(Twist, "/cmd_vel", self.on_cmd, 10)
         self.create_timer(DT, self.tick)
         self.create_timer(0.2, self.publish_truth)
         self.create_timer(0.5, self.publish_amcl_pose)
+        self.create_timer(1.0 / LIDAR_RATE, self.publish_scan)
         self.get_logger().info(f"simulating layout {layout}")
 
     def on_cmd(self, msg):
@@ -105,6 +111,16 @@ class SimNode(Node):
         (msg.pose.pose.orientation.x, msg.pose.pose.orientation.y,
          msg.pose.pose.orientation.z, msg.pose.pose.orientation.w) = quaternion(pose.theta)
         self.amcl_pub.publish(msg)
+
+    def publish_scan(self):
+        msg = LaserScan()
+        msg.header.stamp = (self.get_clock().now() + self.clock_offset).to_msg()
+        msg.header.frame_id = "base_scan"
+        msg.angle_min, msg.angle_increment = 0.0, 2 * math.pi / LIDAR_BEAMS
+        msg.angle_max = msg.angle_increment * (LIDAR_BEAMS - 1)
+        msg.range_min, msg.range_max = LIDAR_RANGE
+        msg.ranges = [float(r) for r in self.sim.last_scan]
+        self.scan_pub.publish(msg)
 
     def publish_truth(self):
         array = MarkerArray()

@@ -9,6 +9,7 @@ def check_done(layout, pushes):
     assert mission.pushes == pushes
     assert sim.block_error() < 0.05  # the ruler check
     assert not any("took too long" in text for _, text in mission.events)  # no stalled moves
+    assert not any("stopped backing up" in text for _, text in mission.events)  # never backed toward a wall
 
 
 def test_L1():
@@ -17,6 +18,29 @@ def test_L1():
 
 def test_L3_moves_the_obstacle_first():
     check_done("L3", pushes=2)
+
+
+def test_mission_back_up_stops_at_a_wall():
+    # The mission's own back-up (as after a push or a timeout) listens to the LiDAR.
+    from maze_pusher import settings
+    from maze_pusher.motion import rear_gap
+    from maze_pusher.sim import runner
+    sim, mission = runner.make("empty", seed=0)
+    x, y = maze.cell_center(maze.START)  # wall to the west
+    sim.place_robot(x + 0.15, y, 0.0)
+    sim.step(0.5)
+    mission._queue_back_up(0.30)
+    hit, next_control = False, sim.time
+    while sim.time < 8.0:
+        if sim.time >= next_control:
+            next_control += runner.CONTROL_PERIOD
+            sim.cmd_vel(*mission.update(sim.time, sim.odom(), sim.amcl_pose(), sim.tag_detections(),
+                                        rear_gap(sim.lidar_points())))
+        sim.step()
+        hit = hit or sim.stuck
+    assert not hit
+    assert any("stopped backing up" in text for _, text in mission.events)
+    assert rear_gap(sim.lidar_points()) < settings.WALL_STOP
 
 
 def test_L4_says_unsolvable_without_pushing():
@@ -59,6 +83,7 @@ def test_off_center_block_is_steered_back():
     # A block 5 cm off its tape cross: the push aims back toward the target
     # center (tilted at most MAX_PUSH_TILT_DEG), so it still passes the ruler check.
     import math
+    from maze_pusher.motion import rear_gap
     from maze_pusher.sim import runner
     sim, mission = runner.make("L1", seed=0)
     block = sim.boxes["block"]
@@ -67,7 +92,8 @@ def test_off_center_block_is_steered_back():
     while sim.time < 600 and not mission.result:
         if sim.time >= next_control:
             next_control += runner.CONTROL_PERIOD
-            sim.cmd_vel(*mission.update(sim.time, sim.odom(), sim.amcl_pose(), sim.tag_detections()))
+            sim.cmd_vel(*mission.update(sim.time, sim.odom(), sim.amcl_pose(), sim.tag_detections(),
+                                        rear_gap(sim.lidar_points())))
         sim.step()
     assert mission.result == "DONE", mission.events[-1]
     assert sim.block_error() < 0.05
