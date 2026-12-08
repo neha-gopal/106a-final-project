@@ -76,7 +76,14 @@ ros2 launch maze_pusher robot.launch.py robot:=<robot name>
 ros2 run maze_pusher mission --ros-args -p mode:=measure      # second terminal
 ```
 
-Open RViz (`rviz2`), set the fixed frame to `map`, and add a Map display (`/map`), a TF display, and a MarkerArray display (`/maze_pusher/markers`). The black lines are the walls from `maze.py`. They should sit on the walls in the map. If they are shifted or turned, measure the shift and angle and put them in `MAP_TO_GRID` in `maze.py`. Even 1° matters for the far cells.
+Open RViz (`rviz2`), set the fixed frame to `map`, and add a Map display (`/map`), a TF display, and a MarkerArray display (`/maze_pusher/markers`). The black lines are the walls from `maze.py`. They should sit on the walls in the map. If they are shifted or turned, measure the shift and angle and put them in `MAP_TO_GRID` in `maze.py`. Even 1° matters for the far cells. Then draw in any wall the scan missed, and rebuild:
+
+```bash
+ros2 run maze_pusher fill_map src/maze_pusher/maps/maze
+colcon build --packages-select maze_pusher
+```
+
+It only adds walls from `maze.py` where the map has none within 10 cm, and keeps the untouched scan as `maze_scan.pgm`. Skip it for the drawn map, which already has every wall.
 
 **5. Measure how accurate a box position is.** Still in measure mode, put the block on 3 or 4 taped cell centers in turn, and drive up to it from different cells. Every 2 seconds the terminal prints the block's estimated center, cell, and rotation. Compare them with the tape. Set `SHORTFALL_NOISE` in `settings.py` just above the spread you see. If the centers are off by more than 2–3 cm, tune AMCL in a copy of its parameter file (for example, lower `update_min_d`) before trusting the 5 cm checks.
 
