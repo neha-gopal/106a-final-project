@@ -20,6 +20,12 @@ from maze_pusher.motion import BackUp, Straight, Turn, Wait
 
 TAGS = {"block": settings.BLOCK_TAG, "obstacle": settings.OBSTACLE_TAG}
 
+# Can the camera read a tag on a box in the next cell? From this cell's center,
+# that tag is one cell minus half a box ahead of base_link (38 cm). Keep 5 cm to
+# spare for where the robot really stops: 33 cm. If not, an unseen next cell
+# might hold a box, so the search never walks into it (and fails instead).
+NEXT_CELL_VISIBLE = settings.TAG_MIN_X <= maze.CELL - settings.BOX_SIZE / 2 - 0.05
+
 
 class Do:
     """A step that runs a function and finishes at once."""
@@ -68,7 +74,7 @@ class Mission:
     # ---- Called every control tick ----
 
     def update(self, t, odom, map_pose, detections=()):
-        dt = max(0.0, t - self.time) if self.time else 0.05
+        dt = min(max(0.0, t - self.time), 0.2) if self.time else 0.05  # a held-up tick doesn't skip ahead
         self.time, self.odom, self.map_pose = t, odom, map_pose
         self._detections.extend(detections)
         self._detections = [d for d in self._detections if d.stamp > t - 15.0]
@@ -118,7 +124,7 @@ class Mission:
     # ---- FIND_BOXES ----
 
     def _start_search(self, new_round=True):
-        """Turn in place in 45 degree steps, pausing at each to collect detections."""
+        """Turn to each heading that could show something new, pausing at each to collect detections."""
         self.state = "FIND_BOXES"
         if new_round:
             self._search_rounds += 1
@@ -126,15 +132,44 @@ class Mission:
             self._safe = {self.robot_cell}
             self._searched_from = set()
             self._search_origin = self.robot_cell
+            self._round_since = self.time
         self._searched_from.add(self.robot_cell)
         self._last_push_dir = None  # turning around breaks any straight line of pushes
         self._search_since = self.time
         self._event(f"looking for the {', '.join(self._missing()) or 'boxes'}")
-        heading = self.grid_pose().theta
-        for k in range(8):
-            self._queue_turn(heading + k * math.pi / 4)
+        now = self.grid_pose().theta
+        headings = [h for h in self._LOOK_HEADINGS if self._worth_looking(self.robot_cell, h)]
+        for heading in sorted(headings, key=lambda h: (h - now + math.pi / 12) % (2 * math.pi)):  # one sweep, one way round
+            self._queue_turn(heading)
             self._queue_wait(settings.SEARCH_PAUSE)
             self._steps.append((1.0, lambda: Do(self._stop_search_if_found)))
+
+    # Every 30 degrees: the four straight directions, and two headings between
+    # each pair of them. The camera sits ahead of the wheels, so turning 15
+    # degrees either side of a diagonal swings it sideways, and a box seen past
+    # the end of a wall often shows only from one of the two.
+    _LOOK_HEADINGS = [k * math.pi / 6 for k in range(12)]
+
+    def _worth_looking(self, cell, heading):
+        """Skip a heading that faces only walls or only cells already known to be empty.
+
+        Straight along a corridor the camera sees every cell up to the next wall;
+        if all of them are known empty, there is nothing new. Between two straight
+        directions it sees past the corner between them; if both are walls, it
+        sees only the corner.
+        """
+        k = round(heading / (math.pi / 6)) % 12
+        straight = ["E", "N", "W", "S"]
+        if k % 3 != 0:
+            a, b = straight[k // 3], straight[(k // 3 + 1) % 4]
+            corner = maze.neighbor(maze.neighbor(cell, a), b)
+            return maze.inside(corner) and not (maze.blocked(cell, a) and maze.blocked(cell, b))
+        d = straight[k // 3]
+        while not maze.blocked(cell, d):
+            cell = maze.neighbor(cell, d)
+            if cell not in self._safe:
+                return True
+        return False
 
     def _stop_search_if_found(self):
         self._update_estimates(self._search_since)
@@ -159,24 +194,30 @@ class Mission:
             self._steps.append((1.0, lambda c=lookout: Do(lambda: setattr(self, "robot_cell", c))))
             self.state = "LOOKOUT"  # search again when the walk is done
             return
-        self._fail(f"could not find the {', '.join(missing)}")
+        hint = "" if NEXT_CELL_VISIBLE else " (the camera can't read a tag in the next cell; tilt it down, see TAG_MIN_X)"
+        self._fail(f"could not find the {', '.join(missing)}{hint}")
 
     def _next_lookout(self):
         """Pick the next cell to search from, like exploring a dark room. Three rules:
 
         1. The robot just turned in place and didn't see the box, so the box
            isn't in any open cell next to it (it would have been seen up close).
-           Those cells are safe.
+           Those cells are safe. A cell where a tag was seen even once doesn't
+           count: a box at the edge of the picture may read only now and then.
         2. Walk only through safe cells. Any other cell might hold the hidden
            box, and walking into it would shove the box blind.
         3. Look next from the safe cell closest to where this search round began,
            so the robot searches outward in rings. Ties go to the shorter walk.
         """
         occupied = {e.cell for e in self.estimates.values()}
+        for tag in TAGS.values():  # a box seen even once this round, too few times to trust, might still be there
+            e = box_estimator.estimate(self._detections, tag, self._round_since)
+            if e is not None:
+                occupied.add(e.cell)
         here = self.robot_cell
         for d in maze.DIRECTIONS:                                   # rule 1
             cell = maze.neighbor(here, d)
-            if maze.inside(cell) and not maze.blocked(here, d) and cell not in occupied:
+            if NEXT_CELL_VISIBLE and not maze.blocked(here, d) and cell not in occupied:
                 self._safe.add(cell)
         if self._lookouts_left <= 0:
             return None, None
@@ -270,21 +311,26 @@ class Mission:
         self._steps.append((1.0, lambda c=cell: Do(lambda: setattr(self, "robot_cell", c))))
 
     def _queue_push(self, move, topup=False):
-        """Push one box one cell, along the line from its measured center to the next cell's center."""
+        """Push one box one cell, along a line through its measured center.
+
+        The line aims at the next cell's center, so a box sitting off to one
+        side gets steered back, but it tilts at most MAX_PUSH_TILT_DEG from the
+        grid. A small 2 inch box hit at a steep angle spins away, and a few cm
+        of camera error would otherwise tilt the whole push.
+        """
         box = self.estimates[move.box]
         from_cell = box.cell if not topup else self._push["from"]
         to_cell = maze.neighbor(from_cell, move.direction) if not topup else self._push["to"]
         target = maze.cell_center(to_cell)
-        if topup:
-            dx, dy = maze.DIRECTIONS[move.direction]
-            short = settings.TOPUP_SHORT
-        else:
-            dx, dy = target[0] - box.x, target[1] - box.y
-            n = math.hypot(dx, dy)
-            dx, dy = dx / n, dy / n
-            short = settings.PUSH_SHORT
+        grid = maze.HEADINGS[move.direction]
+        tilt = wrap(math.atan2(target[1] - box.y, target[0] - box.x) - grid)
+        limit = math.radians(settings.MAX_PUSH_TILT_DEG)
+        heading = grid + max(-limit, min(limit, tilt))
+        dx, dy = math.cos(heading), math.sin(heading)
+        short = settings.TOPUP_SHORT if topup else settings.PUSH_SHORT
         stop = settings.BODY_FRONT + settings.BOX_SIZE / 2 + short
-        end = (target[0] - stop * dx, target[1] - stop * dy)
+        reach = (target[0] - box.x) * dx + (target[1] - box.y) * dy - stop
+        end = (box.x + reach * dx, box.y + reach * dy)
 
         def line_start():
             p = self.grid_pose()
@@ -306,7 +352,7 @@ class Mission:
             self._event(f"{kind}: {move.box} {move.direction} from {from_cell} to {to_cell}")
 
         if not topup:
-            self._queue_turn(math.atan2(dy, dx))
+            self._queue_turn(heading)
         self._steps.append((1.0, lambda: Do(begin)))
         self._queue_straight(line_start, end, settings.PUSH_SPEED)
 

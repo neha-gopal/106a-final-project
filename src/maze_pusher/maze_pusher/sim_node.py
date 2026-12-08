@@ -4,16 +4,18 @@ It runs our 2D simulator in real time and talks on the same topics and TF
 frames as the real robot, so the mission node can't tell the difference.
 
 Reads   /cmd_vel
-Sends   TF map -> odom (like AMCL), TF odom -> base_link (like the wheels),
+Sends   TF map -> odom and /amcl_pose (like AMCL), TF odom -> base_link (like the wheels),
         /odom, /aruco_markers (tag poses in the camera frame, like ros2_aruco),
         /sim/truth (where things really are, for RViz)
 The base_link -> camera transform comes from the launch file, as on the robot.
 """
 import math
+import signal
 
 import rclpy
-from geometry_msgs.msg import Point, Pose as PoseMsg, TransformStamped, Twist
+from geometry_msgs.msg import Point, Pose as PoseMsg, PoseWithCovarianceStamped, TransformStamped, Twist
 from nav_msgs.msg import Odometry
+from rclpy.duration import Duration
 from rclpy.node import Node
 from ros2_aruco_interfaces.msg import ArucoMarkers
 from tf2_ros import TransformBroadcaster
@@ -33,15 +35,21 @@ class SimNode(Node):
         super().__init__("sim")
         self.declare_parameter("layout", "L1")
         self.declare_parameter("seed", 0)
+        # Pretend the robot's clock is this many seconds off from ours. A real
+        # TurtleBot stamps TF, odometry, and images with its own clock.
+        self.declare_parameter("clock_offset", 0.0)
+        self.clock_offset = Duration(seconds=float(self.get_parameter("clock_offset").value))
         layout = self.get_parameter("layout").value
         self.sim = MazeSim(layout, seed=int(self.get_parameter("seed").value))
         self.tf_pub = TransformBroadcaster(self)
         self.odom_pub = self.create_publisher(Odometry, "/odom", 10)
         self.tag_pub = self.create_publisher(ArucoMarkers, "/aruco_markers", 10)
         self.truth_pub = self.create_publisher(MarkerArray, "/sim/truth", 10)
+        self.amcl_pub = self.create_publisher(PoseWithCovarianceStamped, "/amcl_pose", 10)
         self.create_subscription(Twist, "/cmd_vel", self.on_cmd, 10)
         self.create_timer(DT, self.tick)
         self.create_timer(0.2, self.publish_truth)
+        self.create_timer(0.5, self.publish_amcl_pose)
         self.get_logger().info(f"simulating layout {layout}")
 
     def on_cmd(self, msg):
@@ -58,7 +66,7 @@ class SimNode(Node):
 
     def tick(self):
         self.sim.step()
-        stamp = self.get_clock().now().to_msg()
+        stamp = (self.get_clock().now() + self.clock_offset).to_msg()
         odom = self.sim.odom()
         map_to_odom = compose(self.sim.amcl_pose(), invert(odom))
         self.tf_pub.sendTransform([
@@ -86,6 +94,17 @@ class SimNode(Node):
                 markers.marker_ids.append(tag.id)
                 markers.poses.append(p)
             self.tag_pub.publish(markers)
+
+    def publish_amcl_pose(self):
+        """Like AMCL's /amcl_pose, which the mission waits for before it starts."""
+        pose = self.sim.amcl_pose()
+        msg = PoseWithCovarianceStamped()
+        msg.header.stamp = (self.get_clock().now() + self.clock_offset).to_msg()
+        msg.header.frame_id = "map"
+        msg.pose.pose.position.x, msg.pose.pose.position.y = pose.x, pose.y
+        (msg.pose.pose.orientation.x, msg.pose.pose.orientation.y,
+         msg.pose.pose.orientation.z, msg.pose.pose.orientation.w) = quaternion(pose.theta)
+        self.amcl_pub.publish(msg)
 
     def publish_truth(self):
         array = MarkerArray()
@@ -123,6 +142,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)  # a second Ctrl-C mustn't interrupt shutdown
         node.destroy_node()
         rclpy.try_shutdown()
 
