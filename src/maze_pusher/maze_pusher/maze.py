@@ -3,8 +3,7 @@
 A 4 x 4 grid of 16 inch (0.4064 m) squares. Cell (c, r) is column c (west to
 east) and row r (south to north). The grid frame has its origin at the
 center of cell (0, 0), x east and y north, so cell (c, r) has its center at
-(CELL c, CELL r). The map from Session 1 should line up with this; if it is
-off, measure the offset in RViz and put it in MAP_TO_GRID.
+(CELL c, CELL r). MAP_TO_GRID says where this grid sits on the robot's map.
 
 Drawing (the robot enters through the gap at the bottom; T is the target):
 
@@ -51,8 +50,10 @@ LAYOUTS = {
     "empty": {"block": None, "obstacle": None},
 }
 
-# Where the grid frame sits in the map frame (x, y, angle). Measure it in RViz
-# after making the map (plan Section 5). Zero means the map and grid match.
+# Where the grid frame sits in the map frame (x, y, angle). With AMCL on the
+# saved map, measure it in RViz after making the map (plan Section 5); zero
+# means the map and grid match. Only with SLAM instead of AMCL, the mission
+# replaces it at the start of every run (place_grid_at_start below).
 MAP_TO_GRID = Pose(-0.72, 0.01, 0.0)
 
 DIRECTIONS = {"N": (0, 1), "E": (1, 0), "S": (0, -1), "W": (-1, 0)}
@@ -115,3 +116,15 @@ def map_to_grid(pose):
 def grid_to_map(pose):
     """Convert a pose from the grid frame to the map frame."""
     return compose(MAP_TO_GRID, pose)
+
+
+def place_grid_at_start(start_in_map):
+    """Line the grid up with a map that SLAM started building where the robot stood.
+
+    SLAM's map starts wherever the robot is, not on our grid. The robot always
+    starts on the START cross facing east, so the pose SLAM reports there is the
+    START cell's center: MAP_TO_GRID is that pose with the step from the grid
+    origin to START taken back off.
+    """
+    global MAP_TO_GRID
+    MAP_TO_GRID = compose(start_in_map, invert(Pose(*cell_center(START), 0.0)))

@@ -3,7 +3,9 @@
     ros2 launch maze_pusher sim.launch.py layout:=L1
     ros2 run maze_pusher mission --ros-args -p layout:=L1     # in a second terminal
 
-Add mission:=true to start the mission node from here instead.
+Add mission:=true to start the mission node from here instead. The fake
+robot publishes map -> odom like AMCL or SLAM would, so every localization
+mode of the mission works here.
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
@@ -22,12 +24,13 @@ def generate_launch_description():
         DeclareLaunchArgument("seed", default_value="0", description="change for different noise"),
         DeclareLaunchArgument("mission", default_value="false", description="also start the mission node"),
         DeclareLaunchArgument("clock_offset", default_value="0.0", description="seconds the robot's clock is off from ours"),
+        DeclareLaunchArgument("localization", default_value="amcl", description="the mission's localization: amcl, slam, or cartographer"),
         Node(package="maze_pusher", executable="sim", output="screen",
              parameters=[{"layout": layout,
                           "seed": ParameterValue(LaunchConfiguration("seed"), value_type=int),
                           "clock_offset": ParameterValue(LaunchConfiguration("clock_offset"), value_type=float)}]),
         camera_transform_node(),
         Node(package="maze_pusher", executable="mission", output="screen",
-             parameters=[{"layout": layout}],
+             parameters=[{"layout": layout, "localization": LaunchConfiguration("localization")}],
              condition=IfCondition(LaunchConfiguration("mission"))),
     ])
