@@ -54,6 +54,10 @@ DONE_TOLERANCE = 0.05     # the block counts as on target within this distance
 SEARCH_PAUSE = 1.0        # seconds at each heading while searching for boxes
 MAX_LOOKOUTS = 8          # extra cells to search from when a box is still missing
 
+# ---- SLAM instead of AMCL (robot.launch.py localization:=slam or cartographer) ----
+SLAM_TRAVEL = 0.10        # m; slam_toolbox adds a scan after the robot drives this far (its default 0.5 m skips most 40 cm moves)
+SLAM_SETTLE = 2.0         # s the robot stands still on the start cross before the grid is placed
+
 # ---- Giving up and recovering (plan Section 8) ----
 ODOM_TIMEOUT = 0.5        # s; if odometry stops updating this long, stop the robot
 MAX_PUSHES = 20           # stop with FAILED after this many pushes and top-ups

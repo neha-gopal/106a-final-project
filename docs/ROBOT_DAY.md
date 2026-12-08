@@ -47,7 +47,7 @@ The `x` value is measured from `base_link` (midway between the wheels), not from
 
 Then find the closest a tag still reads. Slide the box slowly toward the robot until `tf2_echo` stops updating steadily (gaps of a second or more). Put the last steady `x` into `TAG_MIN_X` in `settings.py` and rebuild. Use the `x` from `tf2_echo` as it is: it is already measured from `base_link`, the same point the code uses. **Don't skip this.** If the number is left at its default but the real camera can't read that close, the robot believes it can see a box in the next cell, and it can walk into a box it never saw. When the mission starts, it prints `TAG_MIN_X = ...: the camera reads the next cell` or `can't read the next cell`, so you can check which one it believes. If it's over 0.33, tilt the camera down more and measure again; otherwise every layout stops at the first search.
 
-**3. Make the map.** Take both boxes out. Put the robot on the center of cell (2,0), in the gap in the bottom wall, facing east. Start mapping with Lab 4's launch file and drive slowly through every corridor:
+**3. Make the map.** The map saved on 12/5 is already in `src/maze_pusher/maps/`, with `MAP_TO_GRID` set and the wall the scan missed drawn in. Only make a new one if the maze was rebuilt or moved, and then step 4 (`MAP_TO_GRID` and `fill_map`) is required. Take both boxes out. Put the robot on the center of cell (2,0), in the gap in the bottom wall, facing east. Start mapping with Lab 4's launch file and drive slowly through every corridor:
 
 ```bash
 ros2 launch turtlebot_controller slam_launch.py
@@ -69,7 +69,7 @@ colcon build --packages-select maze_pusher
 
 If you use the drawn map, also set `MAP_TO_GRID = Pose(0.0, 0.0, 0.0)` in `maze.py`, because the drawn map already sits on the grid. The current `(-0.72, 0.01)` is only for the Cartographer map. Either way, rebuild after saving the map. The launch file loads the map from the installed copy, so a map saved without a rebuild isn't found.
 
-**4. Check that the map lines up with the grid.** Start everything, with the robot back on cell (2,0) facing east:
+**4. Check that the map lines up with the grid.** Start everything, with the robot back on cell (2,0) facing east. Put the point midway between the wheels (`base_link`) on the cross; it is about 3 cm ahead of the middle of the round top, so don't center the top:
 
 ```bash
 ros2 launch maze_pusher robot.launch.py robot:=<robot name>
@@ -94,7 +94,7 @@ It only adds walls from `maze.py` where the map has none within 10 cm, and keeps
 ## Every run
 
 1. Put the boxes on their taped cell centers for the layout (the plan's Section 9 table, or `LAYOUTS` in `maze.py`).
-2. Put the robot on the center of cell (2,0), facing east.
+2. Put the robot on cell (2,0), facing east, with the point midway between its wheels on the cross.
 3. Terminal 1: `ros2 launch maze_pusher robot.launch.py robot:=<robot name>`
 4. Terminal 2, to record everything for later:
 
@@ -107,6 +107,8 @@ It only adds walls from `maze.py` where the map has none within 10 cm, and keeps
 7. When it finishes, measure the block's center against the floor tape with a ruler and write it down. A run passes if it is within 5 cm. Copy the CSV log from `~/maze_pusher_logs/` into `results/`. Put the rosbag (also in `~/maze_pusher_logs/`) and the video in the team Drive folder.
 
 For the videos, record one uncut run per layout with RViz's view of the plan inset in a corner (plan Section 9).
+
+**Trying SLAM instead of AMCL.** AMCL is the default: it matches the LiDAR against the saved map, and that corrects the wheel odometry's drift. To have the robot build its map while it drives instead, pass `localization:=slam` (slam_toolbox, the SLAM Nav2 uses) or `localization:=cartographer` (Lab 4's Cartographer) to `robot.launch.py`, and the same value to the mission (`-p localization:=slam`). SLAM's map starts wherever the robot stands, so the mission puts the grid there and prints `grid placed`; don't touch the robot until then. That means restarting the launch before every run with the robot already on the cross, and lining it up carefully: 1° off at the start puts the far cells about 2 cm off. AMCL stays the default because it was more accurate in a simulator test, so compare SLAM against AMCL with the ruler before trusting it.
 
 **Volunteer runs (stretch tier).** The robot never reads where the boxes are from the layout; it finds them itself. The layout name only tells it whether an obstacle is in play, and it names the log file. So for boxes placed by a volunteer, use `layout:=L1` for the block alone, or `layout:=L3` with the obstacle, and then rename the log. The robot will deliver the block or say UNSOLVABLE without pushing; both count as correct.
 
@@ -121,6 +123,9 @@ For the videos, record one uncut run per layout with RViz's view of the plan ins
 | Pushes always stop short or go too far | `PUSH_SHORT`, or wheel slip. The top-up push covers small shortfalls. |
 | The robot swerves while pushing | Lower `K_POINT`, or raise `OFFSET_L` (plan Section 7). |
 | `can't see the block` after pushes, though `ros2 topic echo /aruco_markers` shows tags | The box is closer than the camera can read after the back-up. Try a bigger `BACKUP_MARGIN`, or tilt the camera down a little. |
+| `package 'slam_toolbox' not found` or `package 'turtlebot3_cartographer' not found` | That SLAM isn't installed on this computer. Use the other one, or AMCL (the default). |
+| Terminal 1 keeps printing `LaserRangeScan contains N range readings, expected M` | This robot's LiDAR changes its scan length, and slam_toolbox throws those scans away. Use `localization:=cartographer` or AMCL. |
+| With SLAM, the black maze lines in RViz are turned or shifted from the walls | The robot wasn't on the (2,0) cross facing east when the mission started. Put it back, then restart the launch and the mission. |
 | `waiting for AMCL to accept the start pose` and the robot never starts | AMCL isn't up, `/scan` isn't publishing, or the robot isn't on the (2,0) cross facing east. The mission keeps re-sending the start pose every half second until AMCL reports a pose within 10 cm and 10° of it. |
 | `odometry stopped updating; stopped until it comes back` | The robot's bringup crashed or the Wi-Fi dropped. The robot stays stopped and carries on when odometry returns. |
 | `could not find the block (the camera can't read a tag in the next cell ...)` | `TAG_MIN_X` in `settings.py` is more than 0.33, so the robot can't check that the next cell is empty and won't walk into it. Tilt the camera down until a tag in the next cell reads, measure again (Session 1 step 2), and lower `TAG_MIN_X`. |

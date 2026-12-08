@@ -51,7 +51,7 @@ When we have the robot, follow [docs/ROBOT_DAY.md](docs/ROBOT_DAY.md). For how t
 | [docs/](docs/) | The project plan (read the `.pdf`, edit the `.tex`), the [robot day guide](docs/ROBOT_DAY.md), and the course guidelines. |
 | [src/maze_pusher/](src/maze_pusher/README.md) | **Our own code:** planner, box estimator, motions, mission state machine, ROS nodes, launch files, and the simulator core. Every number we tune is in `settings.py`, except the map offset in `maze.py`. |
 | [src/plannedcntrl/](src/plannedcntrl/) | Our Lab 8 point-offset controller, kept for reference. `motion.py` uses the same law. |
-| [src/turtlebot_controller/](src/turtlebot_controller/) | Our Lab 4 launch files. We still use `slam_launch.py` to make the map. |
+| [src/turtlebot_controller/](src/turtlebot_controller/) | Our Lab 4 launch files. We still use `slam_launch.py` to make the map, and `robot.launch.py localization:=cartographer` runs it during a mission. |
 | [src/ros2_aruco/](src/ros2_aruco/) | The staff ArUco tag detector from Lab 4. We don't edit it. |
 | [sim/](sim/README.md) | Laptop scripts that run our mission in the 2D simulator, evaluate it, or let you drive. No ROS needed. |
 | [hardware/](hardware/) | Printable ArUco tags (50 mm and 150 mm) and the camera calibration checkerboard. |

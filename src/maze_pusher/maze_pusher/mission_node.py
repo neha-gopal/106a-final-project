@@ -2,16 +2,22 @@
 
     ros2 run maze_pusher mission --ros-args -p layout:=L1
     ros2 run maze_pusher mission --ros-args -p mode:=measure   # just print box estimates
+    ros2 run maze_pusher mission --ros-args -p layout:=L1 -p localization:=slam   # SLAM, not AMCL
 
-Reads   TF odom -> base_link (wheel odometry), TF map -> base_link (AMCL),
+Reads   TF odom -> base_link (wheel odometry), TF map -> base_link (AMCL or SLAM),
         /aruco_markers (the tag detector, poses in the camera frame),
-        /amcl_pose (to confirm AMCL took our start pose)
-Sends   /cmd_vel, /initialpose (seeds AMCL at the start cell),
+        /amcl_pose (only with AMCL, to confirm it took our start pose)
+Sends   /cmd_vel, /initialpose (only with AMCL, seeds it at the start cell),
         /maze_pusher/markers (maze, box estimates, and plan for RViz)
 Saves   one CSV per run in log_dir (default ~/maze_pusher_logs)
 
+localization must match robot.launch.py's: amcl (the default), slam, or cartographer.
+
 Safeguards for the real robot, which the plain-Python mission can't see:
-- Don't start until AMCL reports a pose at the start cell (keep re-sending it).
+- Don't start until the robot knows where it is on the grid. With AMCL, wait
+  until it reports a pose at the start cell (keep re-sending it). With either
+  SLAM, the map starts where the robot starts, so stand still a moment on the
+  start cross and put the grid there.
 - Time each tag sighting by when it arrived here, not by the robot's clock,
   which can be off from this computer's by seconds or hours.
 - Stop if odometry stops updating (a Wi-Fi drop or a crashed driver), instead
@@ -48,11 +54,16 @@ class MissionNode(Node):
         self.declare_parameter("layout", "L1")
         self.declare_parameter("mode", "run")          # "run" or "measure"
         self.declare_parameter("log_dir", "~/maze_pusher_logs")
+        self.declare_parameter("localization", "amcl")  # amcl, slam, or cartographer, as in robot.launch.py
         self.layout = self.get_parameter("layout").value
         if self.layout not in maze.LAYOUTS:
             raise ValueError(f"unknown layout {self.layout!r}; use one of {', '.join(maze.LAYOUTS)}")
         self.mode = self.get_parameter("mode").value
         self.log_dir = os.path.expanduser(self.get_parameter("log_dir").value)
+        self.localization = self.get_parameter("localization").value
+        if self.localization not in ("amcl", "slam", "cartographer"):
+            raise ValueError(f"unknown localization {self.localization!r}; use amcl, slam, or cartographer")
+        self.slam = self.localization != "amcl"  # both SLAMs start their map where the robot starts
         has_obstacle = maze.LAYOUTS.get(self.layout, {}).get("obstacle") is not None
         self.mission = Mission(expect_obstacle=has_obstacle)
 
@@ -69,14 +80,15 @@ class MissionNode(Node):
         self.measured = []          # detections, for measure mode
         self.events_shown = 0
         self.finished = False
-        self.localized = False      # True once AMCL reports a pose at the start cell
+        self.localized = False      # True once the grid is placed (SLAM) or AMCL took the start pose
+        self.slam_since = None      # when SLAM's first map pose arrived
         self.last_odom_stamp = None
         self.last_odom_change = 0.0
         self.next_print = 2.0
         self.create_timer(CONTROL_PERIOD, self.tick)
         self.create_timer(0.5, self.publish_markers)
         self.create_timer(0.5, self.seed_amcl)
-        self.get_logger().info(f"mission node: layout {self.layout}, mode {self.mode}")
+        self.get_logger().info(f"mission node: layout {self.layout}, mode {self.mode}, localization {self.localization}")
         check = "reads the next cell" if NEXT_CELL_VISIBLE else "can't read the next cell, so it won't walk into unseen cells"
         self.get_logger().info(f"TAG_MIN_X = {settings.TAG_MIN_X:.3f} m: the camera {check}")
 
@@ -135,6 +147,8 @@ class MissionNode(Node):
 
     def on_amcl_pose(self, msg):
         """AMCL took our start pose once it reports a pose within 10 cm and 10 degrees of it."""
+        if self.slam:
+            return
         start, p = self.start_pose(), msg.pose.pose
         yaw = 2 * math.atan2(p.orientation.z, p.orientation.w)
         close = math.hypot(p.position.x - start.x, p.position.y - start.y) < 0.10
@@ -149,7 +163,7 @@ class MissionNode(Node):
         Keep sending it every 0.5 s until AMCL confirms, because a message sent
         before AMCL is ready is simply lost.
         """
-        if self.localized:
+        if self.localized or self.slam:
             return
         start = self.start_pose()
         msg = PoseWithCovarianceStamped()
@@ -162,17 +176,37 @@ class MissionNode(Node):
         msg.pose.covariance[35] = 0.01
         self.pose_pub.publish(msg)
 
+    def place_grid(self, t, map_pose):
+        """With SLAM, put the grid where the robot stands once SLAM has settled.
+
+        SLAM starts its map wherever the robot is, so the map isn't on our grid
+        until we say where the robot started: on the start cross, facing east
+        (maze.place_grid_at_start). Wait SLAM_SETTLE seconds first, so TF is
+        flowing and the robot has stopped moving.
+        """
+        if self.slam_since is None:
+            self.slam_since = t
+            self.get_logger().info("SLAM is up; keep the robot still on the start cross")
+        if t - self.slam_since < settings.SLAM_SETTLE:
+            return
+        maze.place_grid_at_start(map_pose)
+        self.localized = True
+        self.get_logger().info(f"grid placed: start cell {maze.START} is at ({map_pose.x:.2f}, {map_pose.y:.2f}) m, "
+                               f"{math.degrees(map_pose.theta):.1f} deg in SLAM's map")
+
     # ---- Control loop ----
 
     def tick(self):
         t = self.seconds()
         detections = self.new_detections()
+        (odom, odom_stamp), (map_pose, _) = self.pose("odom"), self.pose("map")
+        if self.slam and not self.localized and map_pose is not None:
+            self.place_grid(t, map_pose)
         if self.mode == "measure":
             self.measure(t, detections)
             return
         if self.finished:
             return
-        (odom, odom_stamp), (map_pose, _) = self.pose("odom"), self.pose("map")
         if odom_stamp != self.last_odom_stamp:
             self.last_odom_stamp, self.last_odom_change = odom_stamp, t
         log = self.get_logger()
@@ -181,8 +215,9 @@ class MissionNode(Node):
             self.cmd_pub.publish(Twist())
             return
         if not self.localized:
-            log.info("waiting for AMCL to accept the start pose (is AMCL up and /scan publishing?)",
-                     throttle_duration_sec=2.0)
+            if not self.slam:
+                log.info("waiting for AMCL to accept the start pose (is AMCL up and /scan publishing?)",
+                         throttle_duration_sec=2.0)
             self.cmd_pub.publish(Twist())
             return
         if t - self.last_odom_change > settings.ODOM_TIMEOUT:
@@ -203,6 +238,9 @@ class MissionNode(Node):
 
     def measure(self, t, detections):
         """Session 1 helper: print each box's estimate every 2 seconds."""
+        if self.slam and not self.localized:
+            self.get_logger().info("waiting for SLAM to place the grid (is /scan publishing?)", throttle_duration_sec=2.0)
+            return  # until then, cells would be wrong
         self.measured = [d for d in self.measured + detections if d.stamp > t - 2.0]
         if t < self.next_print:
             return
