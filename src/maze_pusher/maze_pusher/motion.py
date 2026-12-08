@@ -80,19 +80,34 @@ class BackUp:
     """Back straight up by distance, holding the heading: v < 0, w = k_theta * wrap(theta0 - theta).
 
     The point-offset law is unstable driving backward, so it is not used here.
+    The camera faces forward, so backing up is the one move the robot makes
+    blind. wall_behind() asks the LiDAR, and the back-up ends early if it says yes.
     """
 
-    def __init__(self, start, distance):
-        self.start, self.distance = start, distance
+    def __init__(self, start, distance, wall_behind=lambda: False):
+        self.start, self.distance, self.wall_behind = start, distance, wall_behind
         self.done = distance <= 0
 
     def step(self, pose, dt):
         travelled = math.hypot(pose.x - self.start.x, pose.y - self.start.y)
-        if self.done or travelled >= self.distance:
+        if self.done or travelled >= self.distance or self.wall_behind():
             self.done = True
             return 0.0, 0.0
         w = settings.K_TURN * wrap(self.start.theta - pose.theta)
         return -settings.BACKUP_SPEED, max(-settings.MAX_TURN_RATE, min(settings.MAX_TURN_RATE, w))
+
+
+def rear_gap(points):
+    """How far behind the robot's back the nearest LiDAR point is that it would back into.
+
+    points are (x, y) in the base_link frame. Only points behind the back and
+    inside the strip the body sweeps when it backs straight (its width plus
+    2 cm a side) count. No such point means nothing is behind: infinity.
+    Boxes are lower than the LiDAR, so this only ever sees walls.
+    """
+    half = settings.BODY_HALF_WIDTH + 0.02
+    return min((-x - settings.BODY_BACK for x, y in points if x < -settings.BODY_BACK and abs(y) < half),
+               default=math.inf)
 
 
 class Wait:

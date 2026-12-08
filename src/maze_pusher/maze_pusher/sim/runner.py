@@ -1,5 +1,5 @@
 """Run our mission against the simulator, the same way the ROS node runs it on the robot."""
-from maze_pusher import maze
+from maze_pusher import maze, motion
 from maze_pusher.mission import Mission
 from maze_pusher.sim.world import MazeSim
 
@@ -19,7 +19,8 @@ def run(layout="L1", seed=0, max_time=600.0, on_tick=None):
     while sim.time < max_time and not mission.result:
         if sim.time >= next_control:
             next_control += CONTROL_PERIOD
-            v, w = mission.update(sim.time, sim.odom(), sim.amcl_pose(), sim.tag_detections())
+            v, w = mission.update(sim.time, sim.odom(), sim.amcl_pose(), sim.tag_detections(),
+                                  motion.rear_gap(sim.lidar_points()))
             sim.cmd_vel(v, w)
         sim.step()
         if on_tick is not None:
