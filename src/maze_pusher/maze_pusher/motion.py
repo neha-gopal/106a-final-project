@@ -97,15 +97,15 @@ class BackUp:
         return -settings.BACKUP_SPEED, max(-settings.MAX_TURN_RATE, min(settings.MAX_TURN_RATE, w))
 
 
-def rear_gap(points):
-    """How far behind the robot's back the nearest LiDAR point is that it would back into.
+def rear_gap(points, side=0.02):
+    """How far behind the robot's back the nearest point is that it would back into.
 
     points are (x, y) in the base_link frame. Only points behind the back and
     inside the strip the body sweeps when it backs straight (its width plus
-    2 cm a side) count. No such point means nothing is behind: infinity.
+    side meters a side) count. No such point means nothing is behind: infinity.
     Boxes are lower than the LiDAR, so this only ever sees walls.
     """
-    half = settings.BODY_HALF_WIDTH + 0.02
+    half = settings.BODY_HALF_WIDTH + side
     return min((-x - settings.BODY_BACK for x, y in points if x < -settings.BODY_BACK and abs(y) < half),
                default=math.inf)
 

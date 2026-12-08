@@ -33,7 +33,7 @@ The **mission node** (`mission_node.py`, which wraps `mission.py`) runs 20 times
    - The box ended up in a different cell: throw the plan away and replan from what it sees.
    - The block is on the target within 5 cm: finish DONE.
 
-**When something goes wrong, the robot doesn't guess.** If a push takes too long, it stops and checks the box. If any other move takes too long, it backs up 10 cm and replans. The camera faces forward, so a back-up is the one move the robot makes blind; the LiDAR watches behind it, and a back-up stops early if a wall is within 12 cm of the robot's back (`WALL_STOP`). A lost box starts a new search, and after three search rounds the run ends as FAILED. A block that stays rotated more than 15° after a push meant to square it also ends the run as FAILED. Every run, finished or stopped, saves a CSV log for `results/`.
+**When something goes wrong, the robot doesn't guess.** If a push takes too long, it stops and checks the box. If any other move takes too long, it backs up 10 cm and replans. The camera faces forward, so a back-up is the one move the robot makes blind; the LiDAR watches behind it, and a back-up stops early if a wall is within 12 cm of the robot's back (`WALL_STOP`). The LiDAR can't see closer than 16 cm, so the mission also checks the maze's known walls from its AMCL pose and uses whichever wall is nearer. A lost box starts a new search, and after three search rounds the run ends as FAILED. A block that stays rotated more than 15° after a push meant to square it also ends the run as FAILED. Every run, finished or stopped, saves a CSV log for `results/`.
 
 ## The simulator versus the real robot
 
