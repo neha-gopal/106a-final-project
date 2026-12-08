@@ -71,6 +71,7 @@ class Straight:
         v = c * ux + s * uy
         w = (-s * ux + c * uy) / l
         v = min(max(v, 0.0), min(MAX_V, 1.5 * self.speed))
+        v = max(v, settings.MIN_DRIVE_SPEED)  # the real robot rounds tiny speeds to 0 and would never arrive
         w = max(-settings.MAX_TURN_RATE, min(settings.MAX_TURN_RATE, w))
         return v, w
 

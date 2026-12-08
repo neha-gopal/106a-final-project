@@ -53,7 +53,7 @@ LAYOUTS = {
 
 # Where the grid frame sits in the map frame (x, y, angle). Measure it in RViz
 # after making the map (plan Section 5). Zero means the map and grid match.
-MAP_TO_GRID = Pose(-0.70, 0.0, 0.0)
+MAP_TO_GRID = Pose(-0.72, 0.01, 0.0)
 
 DIRECTIONS = {"N": (0, 1), "E": (1, 0), "S": (0, -1), "W": (-1, 0)}
 HEADINGS = {"E": 0.0, "N": math.pi / 2, "W": math.pi, "S": -math.pi / 2}

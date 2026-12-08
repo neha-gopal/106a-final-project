@@ -32,7 +32,7 @@ BODY = rectangle(-0.098, settings.BODY_FRONT, -0.089, 0.089)  # footprint around
 # Camera
 CAMERA_MOUNT = rectangle(settings.BODY_FRONT, settings.CAMERA_X + 0.01, -0.02, 0.02)  # hits walls, passes over low boxes
 CAMERA_FOV = math.radians(60)    # horizontal field of view
-TAG_RANGE = (0.15, 1.0)          # tags read reliably between these distances from the camera
+TAG_RANGE = (settings.TAG_MIN_X - settings.CAMERA_X, 1.0)  # tags read reliably between these distances from the camera lens
 TAG_MAX_ANGLE = math.radians(65) # tags seen more edge-on than this are missed
 BLUR_TURN_RATE = 0.6             # turning faster than this (rad/s) blurs the image
 CAMERA_RATE = 10                 # images per second
@@ -124,7 +124,11 @@ class MazeSim:
     # ---- What our code uses (each one stands for a ROS topic) ----
 
     def cmd_vel(self, v, w):
-        """Set forward speed (m/s) and turn rate (rad/s), like publishing /cmd_vel."""
+        """Set forward speed (m/s) and turn rate (rad/s), like publishing /cmd_vel.
+
+        Like the real TurtleBot, speeds are cut down to steps of 0.01 (m/s and rad/s).
+        """
+        v, w = math.trunc(v * 100) / 100, math.trunc(w * 100) / 100
         self._cmd = (float(np.clip(v, -MAX_V, MAX_V)), float(np.clip(w, -MAX_W, MAX_W)))
 
     def step(self, seconds=DT):

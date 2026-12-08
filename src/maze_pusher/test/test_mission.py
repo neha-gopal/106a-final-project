@@ -8,6 +8,7 @@ def check_done(layout, pushes):
     assert mission.result == "DONE", mission.events[-1]
     assert mission.pushes == pushes
     assert sim.block_error() < 0.05  # the ruler check
+    assert not any("took too long" in text for _, text in mission.events)  # no stalled moves
 
 
 def test_L1():
@@ -52,3 +53,46 @@ def test_never_shoves_a_box_it_cannot_see():
     for name, cell in (("block", (0, 2)), ("obstacle", (1, 2))):
         box = sim.boxes[name]
         assert (box.x, box.y) == maze.cell_center(cell)  # never touched
+
+
+def test_off_center_block_is_steered_back():
+    # A block 5 cm off its tape cross: the push aims back toward the target
+    # center (tilted at most MAX_PUSH_TILT_DEG), so it still passes the ruler check.
+    import math
+    from maze_pusher.sim import runner
+    sim, mission = runner.make("L1", seed=0)
+    block = sim.boxes["block"]
+    sim.place_box("block", block.x + 0.05, block.y)
+    next_control = 0.0
+    while sim.time < 600 and not mission.result:
+        if sim.time >= next_control:
+            next_control += runner.CONTROL_PERIOD
+            sim.cmd_vel(*mission.update(sim.time, sim.odom(), sim.amcl_pose(), sim.tag_detections()))
+        sim.step()
+    assert mission.result == "DONE", mission.events[-1]
+    assert sim.block_error() < 0.05
+    assert abs(math.degrees(sim.boxes["block"].psi)) < 15
+
+
+def test_never_walks_into_a_cell_where_a_tag_was_seen():
+    # A block at the edge of the picture reads only now and then: 4 sightings,
+    # too few for an estimate. Its cell must still not count as safe to walk into.
+    import math
+    from maze_pusher import settings
+    from maze_pusher.box_estimator import TagDetection
+    from maze_pusher.geometry import Pose
+    from maze_pusher.mission import Mission
+    mission = Mission()
+    mission.robot_cell = (3, 0)
+    mission._safe = mission._searched_from = {(2, 0), (3, 0)}
+    mission._search_origin = (2, 0)
+    mission._lookouts_left = 5
+    mission._round_since = 0.0
+    bx, by = maze.cell_center((3, 1))  # straight north of the robot
+    tag = maze.grid_to_map(Pose(bx, by - settings.BOX_SIZE / 2, -math.pi / 2))  # its south tag
+    mission._detections = [TagDetection(settings.BLOCK_TAG, tag.x, tag.y, tag.theta, 1.0 + 0.1 * i) for i in range(4)]
+    mission._update_estimates(0.0)
+    assert "block" not in mission.estimates
+    cell, _ = mission._next_lookout()
+    assert cell != (3, 1)
+    assert (3, 1) not in mission._safe

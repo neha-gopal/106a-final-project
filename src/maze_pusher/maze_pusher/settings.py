@@ -13,6 +13,7 @@ Two kinds of numbers live elsewhere: where the map sits on the grid
 CAMERA_X = 0.115          # camera lens ahead of base_link (Lab 4's placeholder)
 CAMERA_Z = 0.0            # camera lens above base_link (Lab 4's placeholder)
 CAMERA_TILT_DEG = 0.0     # how far the camera points down
+TAG_MIN_X = 0.265         # closest a tag still reads steadily: the tf2_echo x, from base_link (ROBOT_DAY step 2). Over 0.33 the robot won't walk into cells it couldn't see
 
 # ---- Tags ----
 # Every box has the SAME tag ID on all four sides. The staff detector
@@ -37,7 +38,9 @@ K_POINT = 1.5             # point-offset gain k, 1/s
 K_TURN = 2.0              # heading gain, 1/s
 MAX_TURN_RATE = 1.0       # rad/s
 MIN_TURN_RATE = 0.15      # rad/s; slower than this the real wheels may not move
+MIN_DRIVE_SPEED = 0.012   # m/s; the TurtleBot rounds speeds down to 0.01 m/s steps, so slower is 0
 TURN_TOLERANCE_DEG = 1.5
+MAX_PUSH_TILT_DEG = 5     # a push steers an off-center box back, tilting at most this far from the grid
 PUSH_SHORT = 0.02         # a push aims to leave the box this far short of the cell center
 TOPUP_SHORT = 0.01        # a top-up push aims for this
 
@@ -49,9 +52,10 @@ SHORTFALL_NOISE = 0.03    # a box farther short than this gets a top-up push
 TURNED_LIMIT_DEG = 15     # a box turned more than this must be squared by the next push
 DONE_TOLERANCE = 0.05     # the block counts as on target within this distance
 SEARCH_PAUSE = 1.0        # seconds at each heading while searching for boxes
-MAX_LOOKOUTS = 6          # extra cells to search from when a box is still missing
+MAX_LOOKOUTS = 8          # extra cells to search from when a box is still missing
 
 # ---- Giving up and recovering (plan Section 8) ----
+ODOM_TIMEOUT = 0.5        # s; if odometry stops updating this long, stop the robot
 MAX_PUSHES = 20           # stop with FAILED after this many pushes and top-ups
 MAX_TOPUPS = 2            # top-up pushes allowed in a row on one box
 RECOVER_BACKUP = 0.10     # back up this far when a move times out or a box can't be seen

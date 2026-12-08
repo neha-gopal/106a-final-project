@@ -29,7 +29,7 @@ Start the robot the same way as in Lab 4: power it on, `ping <robot name>`, then
 
 On the lab computer, run `ros2 topic list | grep image_raw`. If you see `/<robot name>/image_raw`, pass `robot:=<robot name>` to every `robot.launch.py` command below. If you see just `/image_raw`, leave `robot:=` out.
 
-**1. Measure the camera.** With a ruler, measure how far the camera lens is ahead of `base_link` (the point midway between the wheels), how high it is above `base_link` (which sits about 1 cm above the floor), and how far it tilts down. Put the three numbers in `settings.py` (`CAMERA_X`, `CAMERA_Z`, `CAMERA_TILT_DEG`) and rebuild. Both launch files read them from there.
+**1. Point the camera and measure it.** First tilt the camera down a little, so the floor about 20 cm in front of the robot shows at the bottom of the picture (check with `rqt_image_view`). Then, with a ruler, measure how far the camera lens is ahead of `base_link` (the point midway between the wheels), how high it is above `base_link` (which sits about 1 cm above the floor), and how far it tilts down (a camera tilted up gets a negative number). Put the three numbers in `settings.py` (`CAMERA_X`, `CAMERA_Z`, `CAMERA_TILT_DEG`) and rebuild. Both launch files read them from there.
 
 **2. Check the camera transform.** Start the camera and the tag detector without localization:
 
@@ -43,7 +43,9 @@ In a second terminal, hold a box in front of the robot and compare the tag's dis
 ros2 run tf2_ros tf2_echo base_link ar_marker_1
 ```
 
-The `x` value is measured from `base_link` (midway between the wheels), not from the lens, so measure the tape from there too. It should match to within a centimeter or two. If every distance is off by about 3 times, the tag ID and tag size don't match (see the table above). If the image blurs while the camera refocuses, turn autofocus off with `v4l2-ctl`, as the plan says. While you're here, note the closest and farthest distances where the tag still reads.
+The `x` value is measured from `base_link` (midway between the wheels), not from the lens, so measure the tape from there too. It should match to within a centimeter or two. If every distance is off by about 3 times, the tag ID and tag size don't match (see the table above). If the image blurs while the camera refocuses, turn autofocus off with `v4l2-ctl`, as the plan says.
+
+Then find the closest a tag still reads. Slide the box slowly toward the robot until `tf2_echo` stops updating steadily (gaps of a second or more). Put the last steady `x` into `TAG_MIN_X` in `settings.py` and rebuild. Use the `x` from `tf2_echo` as it is: it is already measured from `base_link`, the same point the code uses. **Don't skip this.** If the number is left at its default but the real camera can't read that close, the robot believes it can see a box in the next cell, and it can walk into a box it never saw. When the mission starts, it prints `TAG_MIN_X = ...: the camera reads the next cell` or `can't read the next cell`, so you can check which one it believes. If it's over 0.33, tilt the camera down more and measure again; otherwise every layout stops at the first search.
 
 **3. Make the map.** Take both boxes out. Put the robot on the center of cell (2,0), in the gap in the bottom wall, facing east. Start mapping with Lab 4's launch file and drive slowly through every corridor:
 
@@ -65,7 +67,7 @@ ros2 run maze_pusher make_map src/maze_pusher/maps/maze
 colcon build --packages-select maze_pusher
 ```
 
-Either way, rebuild after saving the map. The launch file loads the map from the installed copy, so a map saved without a rebuild isn't found.
+If you use the drawn map, also set `MAP_TO_GRID = Pose(0.0, 0.0, 0.0)` in `maze.py`, because the drawn map already sits on the grid. The current `(-0.72, 0.01)` is only for the Cartographer map. Either way, rebuild after saving the map. The launch file loads the map from the installed copy, so a map saved without a rebuild isn't found.
 
 **4. Check that the map lines up with the grid.** Start everything, with the robot back on cell (2,0) facing east:
 
@@ -80,7 +82,7 @@ Open RViz (`rviz2`), set the fixed frame to `map`, and add a Map display (`/map`
 
 **6. Test pushes.** Run layout L1 a few times (see "Every run" below) and look at the CSV logs. Each push records where the box was planned to go and where it was measured. Also compare the odometry push distance with the tape to see how much the wheels slip.
 
-**7. Update the simulator.** Put what you measured into the CAPITAL numbers at the top of `src/maze_pusher/maze_pusher/sim/world.py`: tag range, slip, and AMCL error. Then the simulator predicts the real robot better for the rest of the project.
+**7. Update the simulator.** Put what you measured into the CAPITAL numbers at the top of `src/maze_pusher/maze_pusher/sim/world.py`: the farthest tag range, slip, and AMCL error. The closest tag range already comes from `TAG_MIN_X`, so don't change it there. Then the simulator predicts the real robot better for the rest of the project.
 
 ## Every run
 
@@ -90,7 +92,7 @@ Open RViz (`rviz2`), set the fixed frame to `map`, and add a Map display (`/map`
 4. Terminal 2, to record everything for later:
 
    ```bash
-   ros2 bag record -o ~/maze_pusher_logs/run_L2_01 /tf /tf_static /scan /odom /cmd_vel /aruco_markers /amcl_pose /maze_pusher/markers
+   ros2 bag record -o ~/maze_pusher_logs/run_L1_01 /tf /tf_static /scan /odom /cmd_vel /aruco_markers /amcl_pose /maze_pusher/markers
    ```
 
 5. Terminal 3: `ros2 run maze_pusher mission --ros-args -p layout:=L1`
@@ -111,4 +113,7 @@ For the videos, record one uncut run per layout with RViz's view of the plan ins
 | The robot stops a little short of a heading and sits there | The wheels ignore very slow turns. Raise `MIN_TURN_RATE`. |
 | Pushes always stop short or go too far | `PUSH_SHORT`, or wheel slip. The top-up push covers small shortfalls. |
 | The robot swerves while pushing | Lower `K_POINT`, or raise `OFFSET_L` (plan Section 7). |
-| `can't see the block` after pushes, though `ros2 topic echo /aruco_markers` shows tags | The robot's clock and the lab computer's clock disagree by about a second or more, so the mission thinks fresh detections are old. Check both with `date` and sync them. |
+| `can't see the block` after pushes, though `ros2 topic echo /aruco_markers` shows tags | The box is closer than the camera can read after the back-up. Try a bigger `BACKUP_MARGIN`, or tilt the camera down a little. |
+| `waiting for AMCL to accept the start pose` and the robot never starts | AMCL isn't up, `/scan` isn't publishing, or the robot isn't on the (2,0) cross facing east. The mission keeps re-sending the start pose every half second until AMCL reports a pose within 10 cm and 10° of it. |
+| `odometry stopped updating; stopped until it comes back` | The robot's bringup crashed or the Wi-Fi dropped. The robot stays stopped and carries on when odometry returns. |
+| `could not find the block (the camera can't read a tag in the next cell ...)` | `TAG_MIN_X` in `settings.py` is more than 0.33, so the robot can't check that the next cell is empty and won't walk into it. Tilt the camera down until a tag in the next cell reads, measure again (Session 1 step 2), and lower `TAG_MIN_X`. |

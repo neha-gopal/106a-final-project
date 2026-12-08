@@ -78,15 +78,16 @@ This follows the plan's Timeline section. Each robot session is about 3 hours, a
 
 | When | What | Done when |
 | --- | --- | --- |
-| Session 1 (aim: by Tue 11/24) | Build the maze, measure the camera, make the map, check grid alignment, 20 test pushes. | Saved map and measured numbers are in a pull request. |
-| Session 2 | Drives and the estimator on the robot; L1 end to end. | L1 works. |
-| Session 3 | L2 and L4; tune the gains. | Check-In 2 (week of 11/30): video of the furthest layout working, planner test results, push-test numbers. |
-| Session 4 | L3 and the nudge test; L5 and volunteer placements if time allows. | All layouts work. |
+| Before Session 1 | Run the whole mission through ROS on a lab computer against the simulator. Build and tape the maze, and put the tags on the boxes. | The simulated mission ends with `DONE` on a lab computer. |
+| Session 1 (Mon 11/30 or Tue 12/1) | Measure the camera, make the map, check grid alignment, then run L1 end to end several times. | Saved map and measured numbers are in a pull request; L1 works at least once on an uncut video. |
+| Check-In 2 (late in the week of 11/30) | Show our GSI the L1 video, the planner and simulator results, and the push numbers from Session 1. | |
 | Wed 12/2 | Midterm III. | |
-| Session 5 (by Wed 12/9) | Ten logged runs per layout with the final code, final uncut videos, slides. | Results table and videos. |
+| Session 2 (Thu 12/3 or Fri 12/4) | L2 and L4 end to end, tuning the gains as needed; then L3. Freeze the code and `settings.py` at the end. | L1, L2, and L4 work; L3 tried; code frozen. |
+| Session 3 (Mon 12/7 or Tue 12/8) | Five runs each of L1, L2, and L4, then L3, all with the frozen code. One uncut video per layout. Nudge test only if time is left. | Results table and videos. |
+| Wed 12/9 | Slides, with plots made from the logs. | Slides ready. |
 | Thu 12/10 – Fri 12/11 | Presentation: 10 minutes plus 3 minutes of questions. | |
 | Fri 12/18 | Website with videos and results. | |
 
-If Session 1 hasn't happened by Tue 11/24, switch to the plan's late plan right away. Merge Sessions 2 and 3, move the nudge test to the stretch tier, and keep Session 5 for evaluation no matter what.
+If Session 1 slips past Tue 12/1, or we can only book two sessions, merge Sessions 2 and 3. Get L2 and L4 working, freeze the code, and do the five-run sets for L1, L2, and L4; L3 moves to the stretch tier. Never cut the logged runs or the uncut videos, because they are our evidence that the robot works.
 
 Robot booking: a team may hold at most 3 future hours. Going over costs the whole team a letter grade, so only one person books.

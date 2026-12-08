@@ -4,19 +4,30 @@
     ros2 run maze_pusher mission --ros-args -p mode:=measure   # just print box estimates
 
 Reads   TF odom -> base_link (wheel odometry), TF map -> base_link (AMCL),
-        /aruco_markers (the tag detector, poses in the camera frame)
+        /aruco_markers (the tag detector, poses in the camera frame),
+        /amcl_pose (to confirm AMCL took our start pose)
 Sends   /cmd_vel, /initialpose (seeds AMCL at the start cell),
         /maze_pusher/markers (maze, box estimates, and plan for RViz)
 Saves   one CSV per run in log_dir (default ~/maze_pusher_logs)
+
+Safeguards for the real robot, which the plain-Python mission can't see:
+- Don't start until AMCL reports a pose at the start cell (keep re-sending it).
+- Time each tag sighting by when it arrived here, not by the robot's clock,
+  which can be off from this computer's by seconds or hours.
+- Stop if odometry stops updating (a Wi-Fi drop or a crashed driver), instead
+  of steering by an old position.
+- Ctrl-C, closing the terminal, or a crash all send a stop and save the log.
 """
 import csv
 import math
 import os
+import signal
 import time
 
 import rclpy
 from rclpy.signals import SignalHandlerOptions
 from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
+from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.time import Time
 from ros2_aruco_interfaces.msg import ArucoMarkers
@@ -26,7 +37,7 @@ from visualization_msgs.msg import Marker, MarkerArray
 from maze_pusher import box_estimator, frames, maze, settings
 from maze_pusher.box_estimator import TagDetection
 from maze_pusher.geometry import Pose
-from maze_pusher.mission import TAGS, Mission
+from maze_pusher.mission import NEXT_CELL_VISIBLE, TAGS, Mission
 
 CONTROL_PERIOD = 0.05
 
@@ -51,18 +62,23 @@ class MissionNode(Node):
         self.pose_pub = self.create_publisher(PoseWithCovarianceStamped, "/initialpose", 10)
         self.marker_pub = self.create_publisher(MarkerArray, "/maze_pusher/markers", 10)
         self.create_subscription(ArucoMarkers, "/aruco_markers", self.on_markers, 10)
+        self.create_subscription(PoseWithCovarianceStamped, "/amcl_pose", self.on_amcl_pose, 10)
 
         self.t0 = self.get_clock().now()
-        self.pending = []           # marker messages waiting for their TF
+        self.pending = []           # (arrival time, marker message) waiting for their TF
         self.measured = []          # detections, for measure mode
         self.events_shown = 0
         self.finished = False
-        self.seeds_left = 3
+        self.localized = False      # True once AMCL reports a pose at the start cell
+        self.last_odom_stamp = None
+        self.last_odom_change = 0.0
         self.next_print = 2.0
         self.create_timer(CONTROL_PERIOD, self.tick)
         self.create_timer(0.5, self.publish_markers)
         self.create_timer(0.5, self.seed_amcl)
         self.get_logger().info(f"mission node: layout {self.layout}, mode {self.mode}")
+        check = "reads the next cell" if NEXT_CELL_VISIBLE else "can't read the next cell, so it won't walk into unseen cells"
+        self.get_logger().info(f"TAG_MIN_X = {settings.TAG_MIN_X:.3f} m: the camera {check}")
 
     # ---- Inputs ----
 
@@ -71,48 +87,71 @@ class MissionNode(Node):
         return (now - self.t0).nanoseconds * 1e-9
 
     def on_markers(self, msg):
-        self.pending.append(msg)
+        self.pending.append((self.seconds(), msg))
 
     def lookup(self, parent, child, stamp=None):
         when = Time() if stamp is None else Time.from_msg(stamp)
         return self.tf_buffer.lookup_transform(parent, child, when)
 
     def pose(self, parent):
+        """The robot's pose in the parent frame, and the stamp it was measured at (None, None if not ready)."""
         try:
-            t = self.lookup(parent, "base_link").transform
+            tf = self.lookup(parent, "base_link")
         except TransformException:
-            return None
-        q = t.rotation
+            return None, None
+        t, q = tf.transform.translation, tf.transform.rotation
         yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
-        return Pose(t.translation.x, t.translation.y, yaw)
+        return Pose(t.x, t.y, yaw), (tf.header.stamp.sec, tf.header.stamp.nanosec)
 
     def new_detections(self):
-        """Move waiting tag messages into the map frame, each at its own timestamp."""
+        """Move waiting tag messages into the map frame.
+
+        Where the camera was comes from TF at the image's own stamp (robot clock,
+        same as the robot's TF, so they match). When the sighting happened, for
+        the mission's "is it fresh?" checks, is when it arrived here (our clock).
+        """
         out, keep = [], []
-        for msg in self.pending:
+        for arrived, msg in self.pending:
             try:
                 tf = self.lookup("map", msg.header.frame_id, msg.header.stamp).transform
             except TransformException:
-                if self.seconds() - self.seconds(msg.header.stamp) < 1.0:
-                    keep.append(msg)  # TF may not have caught up yet
+                if self.seconds() - arrived < 1.0:
+                    keep.append((arrived, msg))  # TF may not have caught up yet
                 continue
             translation = (tf.translation.x, tf.translation.y, tf.translation.z)
             rotation = (tf.rotation.x, tf.rotation.y, tf.rotation.z, tf.rotation.w)
-            stamp = self.seconds(msg.header.stamp)
             for tag_id, p in zip(msg.marker_ids, msg.poses):
                 position = (p.position.x, p.position.y, p.position.z)
                 quaternion = (p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w)
+                if not all(math.isfinite(v) for v in position + quaternion):
+                    continue  # the detector can return NaN for a bad tag
                 x, y, yaw = frames.tag_on_floor(translation, rotation, position, quaternion)
-                out.append(TagDetection(int(tag_id), x, y, yaw, stamp))
+                out.append(TagDetection(int(tag_id), x, y, yaw, arrived))
         self.pending = keep
         return out
 
+    def start_pose(self):
+        return maze.grid_to_map(Pose(*maze.cell_center(maze.START), 0.0))
+
+    def on_amcl_pose(self, msg):
+        """AMCL took our start pose once it reports a pose within 10 cm and 10 degrees of it."""
+        start, p = self.start_pose(), msg.pose.pose
+        yaw = 2 * math.atan2(p.orientation.z, p.orientation.w)
+        close = math.hypot(p.position.x - start.x, p.position.y - start.y) < 0.10
+        if close and abs(math.remainder(yaw - start.theta, 2 * math.pi)) < math.radians(10):
+            if not self.localized:
+                self.get_logger().info("AMCL accepted the start pose")
+            self.localized = True
+
     def seed_amcl(self):
-        """Tell AMCL the robot starts at the center of the start cell, facing east (as Lab 4 did)."""
-        if self.seeds_left <= 0:
+        """Tell AMCL the robot starts at the center of the start cell, facing east (as Lab 4 did).
+
+        Keep sending it every 0.5 s until AMCL confirms, because a message sent
+        before AMCL is ready is simply lost.
+        """
+        if self.localized:
             return
-        self.seeds_left -= 1
-        start = maze.grid_to_map(Pose(*maze.cell_center(maze.START), 0.0))
+        start = self.start_pose()
         msg = PoseWithCovarianceStamped()
         msg.header.frame_id = "map"
         msg.header.stamp = self.get_clock().now().to_msg()
@@ -133,9 +172,21 @@ class MissionNode(Node):
             return
         if self.finished:
             return
-        odom, map_pose = self.pose("odom"), self.pose("map")
+        (odom, odom_stamp), (map_pose, _) = self.pose("odom"), self.pose("map")
+        if odom_stamp != self.last_odom_stamp:
+            self.last_odom_stamp, self.last_odom_change = odom_stamp, t
+        log = self.get_logger()
         if odom is None or map_pose is None:
-            self.get_logger().info("waiting for TF odom and map -> base_link", throttle_duration_sec=2.0)
+            log.info("waiting for TF odom and map -> base_link", throttle_duration_sec=2.0)
+            self.cmd_pub.publish(Twist())
+            return
+        if not self.localized:
+            log.info("waiting for AMCL to accept the start pose (is AMCL up and /scan publishing?)",
+                     throttle_duration_sec=2.0)
+            self.cmd_pub.publish(Twist())
+            return
+        if t - self.last_odom_change > settings.ODOM_TIMEOUT:
+            log.warning("odometry stopped updating; stopped until it comes back", throttle_duration_sec=2.0)
             self.cmd_pub.publish(Twist())
             return
         v, w = self.mission.update(t, odom, map_pose, detections)
@@ -235,19 +286,29 @@ class MissionNode(Node):
         self.marker_pub.publish(array)
 
 
+def stop_signal(signum, frame):
+    raise KeyboardInterrupt
+
+
 def main():
     # Handle Ctrl-C ourselves. With rclpy's own handler, ROS shuts down before
-    # we can send the stop command below.
+    # we can send the stop command below. Closing the terminal (SIGHUP) or a
+    # kill (SIGTERM) gets the same treatment as Ctrl-C.
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    signal.signal(signal.SIGTERM, stop_signal)
+    signal.signal(signal.SIGHUP, stop_signal)
     node = MissionNode()
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
-        node.get_logger().info("stopped with Ctrl-C")
+        node.get_logger().info("stopped")
     finally:
+        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, signal.SIG_IGN)  # a second Ctrl-C must not cut the stop short
         for _ in range(3):
             node.cmd_pub.publish(Twist())  # never leave the robot driving
             time.sleep(0.05)
+        node.cmd_pub.wait_for_all_acked(Duration(seconds=1.0))  # make sure the stop arrived
         if node.mode == "run" and not node.finished:
             node.mission.result = node.mission.result or "STOPPED"
             node.save_log()  # every run counts, so keep the log of a stopped one too
