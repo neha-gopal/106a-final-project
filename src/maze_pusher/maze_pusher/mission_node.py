@@ -75,8 +75,9 @@ class MissionNode(Node):
         if self.localization not in ("amcl", "slam", "cartographer"):
             raise ValueError(f"unknown localization {self.localization!r}; use amcl, slam, or cartographer")
         self.slam = self.localization != "amcl"  # both SLAMs start their map where the robot starts
-        has_obstacle = maze.LAYOUTS.get(self.layout, {}).get("obstacle") is not None
-        self.mission = Mission(expect_obstacle=has_obstacle)
+        has_obstacle = maze.LAYOUTS[self.layout]["obstacle"] is not None
+        leave = maze.LAYOUTS[self.layout].get("leave", False)  # L5: walk out of the maze at the end
+        self.mission = Mission(expect_obstacle=has_obstacle, leave=leave)
 
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)

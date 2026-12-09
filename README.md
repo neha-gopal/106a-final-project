@@ -6,7 +6,7 @@ Team (GitHub names): GarySUppal, neha-gopal, epayopay-dev, anchita-ganesh.
 
 ## Where we are (11/23)
 
-The code for every part is written, and the whole mission runs in the simulator on our 4×4 maze of 16 inch cells with 2 inch boxes. All 31 tests pass. The corridors are one cell wide, so only three layouts fit: L1 (one push), L3 (move the obstacle first), and L4 (unsolvable). Start with the [code tour](src/maze_pusher/README.md); it says which files you need to know line by line and which you can skip. None of it has run on the real robot yet, and the ROS side hasn't been built on a lab computer yet. So the next steps, in order, are:
+The code for every part is written, and the whole mission runs in the simulator on our 4×4 maze of 16 inch cells with 2 inch boxes. All 31 tests pass. The corridors are one cell wide, so only four layouts fit: L1 (one push), L3 (move the obstacle first), L4 (unsolvable), and L5 (push the obstacle out of the corridor, deliver the block, then drive out through the gap in the top wall to (1, 4)). Start with the [code tour](src/maze_pusher/README.md); it says which files you need to know line by line and which you can skip. None of it has run on the real robot yet, and the ROS side hasn't been built on a lab computer yet. So the next steps, in order, are:
 
 1. On a lab computer, build and run `ros2 launch maze_pusher sim.launch.py layout:=L1 mission:=true`. Fix anything that breaks there first.
 2. Pick an owner for each role below, and assign yourself the matching issue.

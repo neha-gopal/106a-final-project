@@ -8,7 +8,8 @@ CONTROL_PERIOD = 0.05  # the ROS node runs the mission at 20 Hz too
 
 def make(layout="L1", seed=0):
     sim = MazeSim(layout, seed=seed)
-    mission = Mission(expect_obstacle=maze.LAYOUTS[layout]["obstacle"] is not None)
+    setup = maze.LAYOUTS[layout]
+    mission = Mission(expect_obstacle=setup["obstacle"] is not None, leave=setup.get("leave", False))
     return sim, mission
 
 

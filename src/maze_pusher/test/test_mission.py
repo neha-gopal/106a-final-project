@@ -17,6 +17,7 @@ def check_done(layout, pushes):
     assert sim.block_error() < 0.05  # the ruler check
     assert not any("took too long" in text for _, text in mission.events)  # no stalled moves
     assert not any("stopped backing up" in text for _, text in mission.events)  # never backed toward a wall
+    return sim, mission
 
 
 def test_L1():
@@ -25,6 +26,42 @@ def test_L1():
 
 def test_L3_moves_the_obstacle_first():
     check_done("L3", pushes=2)
+
+
+def test_L5_clears_the_way_delivers_and_leaves():
+    # The obstacle at (2, 2) hides the block, so the robot pushes it north out of
+    # the way, then finds and delivers the block, then walks out to the exit.
+    sim, mission = check_done("L5", pushes=2)
+    assert any("out of the way" in text for _, text in mission.events)
+    assert "left the maze" in mission.events[-1][1]
+    assert maze.cell_of(sim.robot.x, sim.robot.y) == maze.EXIT
+
+
+def test_L5_with_more_noise_really_leaves(monkeypatch):
+    # At 1.25x the guessed noise, this run used to get its back stuck on a wall while
+    # turning to leave, wander into the target cell next to the block, and still say
+    # "left the maze". Now it must really end at the exit.
+    from maze_pusher.sim import world
+    for name in ("PUSH_SLIP", "ODOM_SCALE_STD", "AMCL_XY_STD", "AMCL_THETA_STD", "TAG_XY_STD", "TAG_YAW_STD",
+                 "ROTATION_NOISE"):
+        monkeypatch.setattr(world, name, getattr(world, name) * 1.25)
+    sim, mission = run("L5", seed=127)
+    assert mission.result == "DONE", mission.events[-1]
+    assert maze.cell_of(sim.robot.x, sim.robot.y) == maze.EXIT
+    assert sim.block_error() < 0.05
+
+
+def test_L5_walks_out_after_the_block_is_on_target():
+    # In L5 a block on the target isn't the end: the robot plans the walk out.
+    mission = Mission(expect_obstacle=True, leave=True)
+    mission.estimates["block"] = BoxEstimate(*maze.cell_center(maze.TARGET), 0.0, maze.TARGET, 10)
+    mission.estimates["obstacle"] = BoxEstimate(*maze.cell_center((2, 3)), 0.0, (2, 3), 10)
+    mission.robot_cell = (1, 1)
+    mission.map_pose = maze.grid_to_map(Pose(*maze.cell_center((1, 1)), math.pi / 2))
+    mission._plan_next()
+    assert mission.result is None, mission.events[-1]
+    assert mission.state == "LEAVE"
+    assert [(m.kind, m.direction) for m in mission.plan] == [("walk", d) for d in "NWNEN"]
 
 
 @pytest.mark.parametrize("gap", [0.25, 0.03])
@@ -233,11 +270,84 @@ def test_search_avoids_the_cell_a_lost_box_was_pushed_into():
     mission.map_pose = maze.grid_to_map(Pose(x, y + 0.05, -math.pi / 2))
     mission.state, mission.robot_cell = "CHECK", (1, 1)
     mission._push = {"box": "block", "dir": "S", "from": (1, 1), "to": maze.TARGET, "topup": False, "line": (0, -1)}
-    mission._extra_backups = 2  # it already backed up twice and still can't see it
+    mission._extra_backups = 3  # it backed up twice and looked again facing the target, and still can't see it
     mission._finish_check()
     assert mission.state == "FIND_BOXES", mission.events[-1]
     mission._next_lookout()
     assert maze.TARGET not in mission._safe
+    # A short push may have left it in the cell it was pushed from: the robot must not go back past it either.
+    assert mission._lost_cells() == {(1, 1), maze.TARGET}
+
+
+def test_never_searches_from_inside_the_cell_the_box_went_into():
+    # The back-ups were cut short and the robot is still in the target cell, with the
+    # block right in front of it, too close to see. Turning or walking from here would
+    # shove the block or go past it, so the run stops instead.
+    mission = Mission()
+    x, y = maze.cell_center(maze.TARGET)
+    mission.map_pose = maze.grid_to_map(Pose(x, y + 0.10, -math.pi / 2))
+    mission.state, mission.robot_cell = "CHECK", (1, 1)
+    mission._push = {"box": "block", "dir": "S", "from": (1, 1), "to": maze.TARGET, "topup": True, "line": (0, -1)}
+    mission._extra_backups = 2
+    mission._finish_check()
+    assert mission.result == "FAILED" and "right in front of the robot" in mission.events[-1][1]
+
+
+def test_looks_again_facing_the_box_before_calling_it_lost():
+    mission = Mission()
+    x, y = maze.cell_center((1, 1))
+    mission.map_pose = maze.grid_to_map(Pose(x, y + 0.25, -math.pi / 2))
+    mission.state, mission.robot_cell = "CHECK", (1, 1)
+    mission._push = {"box": "block", "dir": "S", "from": (1, 1), "to": maze.TARGET, "topup": False, "line": (0, -1)}
+    mission._extra_backups = 2
+    mission._finish_check()
+    assert mission.state == "CHECK" and "facing the cell it should be in" in mission.events[-1][1]
+
+
+def test_a_turn_that_did_not_happen_is_redone_then_given_up():
+    # Odometry says the turn to north is done, but AMCL says the robot still faces east:
+    # its back was stuck on a wall. It steps away from the wall and turns again; if the
+    # turn still doesn't happen, it backs up and replans instead of driving the wrong way.
+    mission = Mission()
+    mission.map_pose = maze.grid_to_map(Pose(*maze.cell_center((1, 2)), 0.0))
+    mission._check_turn(math.pi / 2, tries=0)
+    assert "stuck on a wall" in mission.events[-1][1]
+    assert len(mission._steps) == 5  # one step away from the wall, then the four steps of a turn
+    mission._steps.clear()
+    mission._check_turn(math.pi / 2, tries=settings.TURN_RETRIES)
+    assert mission.state == "RECOVER"
+    mission._steps.clear()
+    mission.map_pose = maze.grid_to_map(Pose(*maze.cell_center((1, 2)), math.pi / 2 + 0.05))
+    mission._check_turn(math.pi / 2, tries=0)  # 3 degrees off is fine
+    assert not mission._steps
+
+
+def test_fence_stops_a_drive_into_the_blocks_cell():
+    # A drive that started in (1, 1) and has just entered the target cell, where the block is:
+    # stop and back out, never go past the block.
+    from maze_pusher.motion import Straight
+    mission = Mission(expect_obstacle=True, leave=True)
+    mission.estimates["block"] = BoxEstimate(*maze.cell_center(maze.TARGET), 0.0, maze.TARGET, 10)
+    mission.state, mission._motion_cell = "LEAVE", (1, 1)
+    mission._motion = Straight((0.0, 0.0), (1.0, 0.0), 0.15)
+    x, y = maze.cell_center(maze.TARGET)
+    mission.map_pose = maze.grid_to_map(Pose(x, y + 0.15, -math.pi / 2))
+    assert mission._driving_into_a_box_cell()
+    assert mission.state == "RECOVER" and "where a box is or should be" in mission.events[-1][1]
+
+
+def test_only_done_when_amcl_says_the_robot_is_out():
+    mission = Mission(expect_obstacle=True, leave=True)
+    mission.estimates["block"] = BoxEstimate(*maze.cell_center(maze.TARGET), 0.0, maze.TARGET, 10)
+    mission.state = "LEAVE"
+    mission.map_pose = maze.grid_to_map(Pose(*maze.cell_center((0, 3)), 0.0))  # the walk out stopped early
+    mission._next()
+    assert mission.result is None and mission.state == "RECOVER"
+    mission._steps.clear()
+    mission.state = "LEAVE"
+    mission.map_pose = maze.grid_to_map(Pose(*maze.cell_center(maze.EXIT), math.pi / 2))
+    mission._next()
+    assert mission.result == "DONE"
 
 
 def test_looks_again_before_a_push_after_walking():

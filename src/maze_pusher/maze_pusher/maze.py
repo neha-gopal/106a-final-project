@@ -5,8 +5,10 @@ east) and row r (south to north). The grid frame has its origin at the
 center of cell (0, 0), x east and y north, so cell (c, r) has its center at
 (CELL c, CELL r). MAP_TO_GRID says where this grid sits on the robot's map.
 
-Drawing (the robot enters through the gap at the bottom; T is the target):
+Drawing (the robot enters through the gap at the bottom; T is the target; in
+L5 it leaves through the gap at the top, to X):
 
+          X
     +---+   +---+---+
     |       |       |
     +   +---+   +   +
@@ -25,6 +27,7 @@ CELL = 0.4064             # 16 inches
 SIZE = 4
 START = (2, 0)            # the robot starts in the bottom gap, facing east
 TARGET = (1, 0)           # the block has to end up here
+EXIT = (1, 4)             # just outside the gap in the top wall: in L5 the robot walks out to here (never a box)
 
 # Walls as straight lines between grid corners. Corner (i, j) is the
 # south-west corner of cell (i, j). These match the drawing above.
@@ -41,12 +44,19 @@ WALLS = [
 # Box layouts for the test table. None means no box. The corridors are one
 # cell wide, so the only cell the block can be pushed into the target from is
 # (1, 1), pushed south by the robot standing at (1, 2). That leaves no room
-# for the old L2 (push, walk around, push another way) or L5 (clear the
-# obstacle out of the target), so those two are gone.
+# for the old L2 (push, walk around, push another way), so it is gone.
+#
+# "leave": True (only L5) means the robot must also walk out to EXIT after the
+# block is on the target. The only way out goes through (0, 2), so L3's boxes
+# can't be used for that: L3's obstacle can only be pushed west into (0, 2),
+# where it blocks the way out for good. In L5 the obstacle blocks the corridor
+# up to the middle row instead and hides the block, so the robot pushes it
+# north into (2, 3) first, then looks for the block.
 LAYOUTS = {
     "L1": {"block": (1, 1), "obstacle": None},       # one push south
     "L3": {"block": (1, 1), "obstacle": (1, 2)},     # obstacle where the robot must stand: push it west first
     "L4": {"block": (0, 0), "obstacle": None},       # stuck in a corner: unsolvable
+    "L5": {"block": (1, 1), "obstacle": (2, 2), "leave": True},  # push the obstacle north, the block south, then leave
     "empty": {"block": None, "obstacle": None},
 }
 
