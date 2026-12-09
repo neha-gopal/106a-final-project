@@ -62,8 +62,10 @@ SLAM_SETTLE = 2.0         # s the robot stands still on the start cross before t
 
 # ---- Giving up and recovering (plan Section 8) ----
 ODOM_TIMEOUT = 0.5        # s; if odometry stops updating this long, stop the robot
-MAX_PUSHES = 20           # stop with FAILED after this many pushes and top-ups
+MAP_TIMEOUT = 1.0         # s; the same for localization's map -> odom correction (AMCL re-sends it with every scan)
+MAX_PUSHES = 20           # stop with FAILED after this many pushes (top-ups don't count; MAX_TOPUPS limits them)
 MAX_TOPUPS = 2            # top-up pushes allowed in a row on one box
+MAX_TIMEOUTS = 3          # stop with FAILED when this many moves take too long: the robot is probably stuck
 RECOVER_BACKUP = 0.10     # back up this far when a move times out or a box can't be seen
 WALL_STOP = 0.12          # stop backing up when a wall is this close behind the robot's back (LiDAR or maze layout).
                           # Keep it over 0.10: the LDS-02 LiDAR can't see anything nearer than 16 cm, which is 9.4 cm straight behind

@@ -61,12 +61,15 @@ class Mission:
         self._deadline = math.inf
         self._push = None
         self._topups = 0
-        self._turned_before = False
+        self._block_turned = False  # the block was turned after its last push, so its next push must square it
+        self._timeouts = 0          # moves that took too long, this run
         self._search_rounds = 0     # one at the start, plus one each time a box goes missing
+        self._round_since = 0.0     # when this search round began
         self._lookouts_left = 0
         self._safe = set()          # cells seen to be empty this round: safe to walk through
         self._searched_from = set()
         self._search_origin = maze.START
+        self._lost_at = {}          # box name -> the cell it was pushed into just before it went missing
         self._last_push_dir = None
         self._check_since = 0.0
         self._extra_backups = 0
@@ -79,7 +82,10 @@ class Mission:
         dt = min(max(0.0, t - self.time), 0.2) if self.time else 0.05  # a held-up tick doesn't skip ahead
         self.time, self.odom, self.map_pose, self.rear_gap = t, odom, map_pose, rear_gap
         self._detections.extend(detections)
-        self._detections = [d for d in self._detections if d.stamp > t - 15.0]
+        oldest = t - 15.0
+        if self.state in ("FIND_BOXES", "LOOKOUT"):
+            oldest = min(oldest, self._round_since)  # a search remembers every sighting since its round began
+        self._detections = [d for d in self._detections if d.stamp >= oldest]
         if self.result:
             return 0.0, 0.0
         for _ in range(20):
@@ -204,14 +210,17 @@ class Mission:
 
         1. The robot just turned in place and didn't see the box, so the box
            isn't in any open cell next to it (it would have been seen up close).
-           Those cells are safe. A cell where a tag was seen even once doesn't
-           count: a box at the edge of the picture may read only now and then.
+           Those cells are safe. A cell where a tag was seen even once this
+           round doesn't count: a box at the edge of the picture may read only
+           now and then. Neither does the cell a box was pushed into just
+           before it went missing: it's probably still there, just unseen.
         2. Walk only through safe cells. Any other cell might hold the hidden
            box, and walking into it would shove the box blind.
         3. Look next from the safe cell closest to where this search round began,
            so the robot searches outward in rings. Ties go to the shorter walk.
         """
         occupied = {e.cell for e in self.estimates.values()}
+        occupied |= {cell for name, cell in self._lost_at.items() if name in self._missing()}
         for tag in TAGS.values():  # a box seen even once this round, too few times to trust, might still be there
             e = box_estimator.estimate(self._detections, tag, self._round_since)
             if e is not None:
@@ -387,6 +396,7 @@ class Mission:
                 return
             self._event(f"lost the {name}; searching")
             self.estimates.pop(name, None)
+            self._lost_at[name] = push["to"]  # so the search won't walk into it blind
             self.corrections += 1
             self.state = "PLAN"
             self._plan_next()
@@ -404,21 +414,10 @@ class Mission:
             "x": round(fresh.x, 4), "y": round(fresh.y, 4),
             "rotation_deg": round(math.degrees(fresh.psi), 1), "shortfall_cm": round(100 * shortfall, 1),
         })
-        if turned and self._turned_before:
-            self._fail(f"the {name} stayed turned {math.degrees(fresh.psi):.0f} degrees")
-            return
-        self._turned_before = turned
-
-        if fresh.cell != expected:
-            self.corrections += 1
-            self._event(f"the {name} ended in {fresh.cell}, not {expected}: replanning")
-            self.state = "PLAN"
-            self._plan_next()
-            return
-
         needs_topup = shortfall > settings.SHORTFALL_NOISE and self._topups < settings.MAX_TOPUPS
         if name == "block" and fresh.cell == maze.TARGET:
-            if needs_topup:
+            # On the target: finish, however the block is turned.
+            if expected == maze.TARGET and needs_topup:
                 self._queue_topup()
                 return
             note = ""
@@ -426,6 +425,23 @@ class Mission:
                 # Not short, so the error is sideways or in the estimate; another push can't fix it.
                 note = " (over 5 cm by our estimate; check it with the ruler)"
             self._finish("DONE", f"block is {100 * self._target_error():.1f} cm from the target center{note}")
+            return
+        if name == "block":
+            # A turned block should come back square after its next push. If it doesn't, stop.
+            if turned and self._block_turned:
+                self._fail(f"the block stayed turned {math.degrees(fresh.psi):.0f} degrees")
+                return
+            self._block_turned = turned
+
+        if fresh.cell == push["from"] and self._topups < settings.MAX_TOPUPS:
+            # It moved less than half a cell. A top-up aims at the same cell center, so it finishes the push.
+            self._queue_topup()
+            return
+        if fresh.cell != expected:
+            self.corrections += 1
+            self._event(f"the {name} ended in {fresh.cell}, not {expected}: replanning")
+            self.state = "PLAN"
+            self._plan_next()
             return
         if needs_topup and self._direction_changes_next():
             self._queue_topup()
@@ -449,6 +465,11 @@ class Mission:
         self._steps.clear()
         self._motion = None
         self.corrections += 1
+        self._timeouts += 1
+        self._last_push_dir = None  # it may be off its line now, so the next push re-centers first
+        if self._timeouts >= settings.MAX_TIMEOUTS:
+            self._fail(f"{self._timeouts} moves took too long; the robot may be stuck")
+            return
         if self.state == "PUSH":
             self._event("push took too long; checking the box")
             self._start_check()

@@ -1,7 +1,12 @@
 """Whole runs of our mission in the simulator: the plan's test table (Section 9)."""
+import math
+
 import pytest
 
-from maze_pusher import maze
+from maze_pusher import maze, settings
+from maze_pusher.box_estimator import BoxEstimate, TagDetection
+from maze_pusher.geometry import Pose
+from maze_pusher.mission import TAGS, Mission
 from maze_pusher.sim.runner import run
 
 
@@ -128,3 +133,108 @@ def test_never_walks_into_a_cell_where_a_tag_was_seen():
     cell, _ = mission._next_lookout()
     assert cell != (3, 1)
     assert (3, 1) not in mission._safe
+
+
+def seen(name, x, y, psi_deg=0.0):
+    """Enough tag readings to measure one box at grid point (x, y), turned psi_deg."""
+    theta = math.radians(psi_deg) - math.pi / 2  # one of its tags
+    half = settings.BOX_SIZE / 2
+    tag = maze.grid_to_map(Pose(x + half * math.cos(theta), y + half * math.sin(theta), theta))
+    return [TagDetection(TAGS[name], tag.x, tag.y, tag.theta, 0.1 * (i + 1)) for i in range(settings.MIN_DETECTIONS)]
+
+
+def check(mission, box, direction, start, end, x, y, psi_deg=0.0):
+    """Finish the check after pushing a box from cell start toward end. It is measured at grid (x, y)."""
+    mission.state, mission.robot_cell = "CHECK", start
+    mission._push = {"box": box, "dir": direction, "from": start, "to": end, "topup": False,
+                     "line": maze.DIRECTIONS[direction]}
+    mission._detections = seen(box, x, y, psi_deg)
+    mission._finish_check()
+
+
+def test_turned_obstacle_then_turned_block_in_target_is_done():
+    # L3: the obstacle ends up turned 20 degrees, and then so does the block, but
+    # the block is on the target. The "come back square" rule is only for the
+    # block's own next push, and a block on the target is done however it sits.
+    mission = Mission(expect_obstacle=True)
+    mission.estimates["block"] = BoxEstimate(*maze.cell_center((1, 1)), 0.0, (1, 1), 10)
+    mission.estimates["obstacle"] = BoxEstimate(*maze.cell_center((1, 2)), 0.0, (1, 2), 10)
+    check(mission, "obstacle", "W", (1, 2), (0, 2), *maze.cell_center((0, 2)), psi_deg=20)
+    assert mission.result is None, mission.events[-1]
+    check(mission, "block", "S", (1, 1), maze.TARGET, *maze.cell_center(maze.TARGET), psi_deg=20)
+    assert mission.result == "DONE", mission.events[-1]
+
+
+def test_block_that_stays_turned_stops_the_run():
+    # A push leaves the block turned 20 degrees and short, still in its old cell.
+    # The top-up should square it against the robot's flat front. If the block
+    # is still turned after that, something is wrong, so the run stops.
+    mission = Mission()
+    x, y = maze.cell_center((1, 1))
+    check(mission, "block", "S", (1, 1), maze.TARGET, x, y - 0.12, psi_deg=20)
+    assert mission.result is None, mission.events[-1]
+    check(mission, "block", "S", (1, 1), maze.TARGET, x, y - 0.15, psi_deg=20)
+    assert mission.result == "FAILED"
+    assert "stayed turned" in mission.events[-1][1]
+
+
+def test_short_push_gets_a_top_up():
+    # The block moved only 15 cm, so it is still in its old cell. That is a short
+    # push, not a surprise: top it up toward the same cell center.
+    mission = Mission()
+    x, y = maze.cell_center((1, 1))
+    check(mission, "block", "S", (1, 1), maze.TARGET, x, y - 0.15)
+    assert mission.result is None, mission.events[-1]
+    assert "topping up" in mission.events[-1][1]
+    _, make = mission._steps[0]
+    make()  # the top-up starts
+    assert mission._push["topup"] and mission._push["to"] == maze.TARGET
+
+
+def test_gives_up_when_moves_keep_taking_too_long():
+    # A robot that is really stuck would otherwise back up and retry forever.
+    mission = Mission()
+    mission.map_pose = maze.grid_to_map(Pose(*maze.cell_center(maze.START), 0.0))
+    mission.state, mission._last_push_dir = "DRIVE_TO_PUSH", "S"
+    mission._timed_out()
+    assert mission.result is None
+    assert mission._last_push_dir is None  # so the next push drives back onto its line first
+    for _ in range(settings.MAX_TIMEOUTS - 1):
+        mission._timed_out()
+    assert mission.result == "FAILED"
+    assert "took too long" in mission.events[-1][1]
+
+
+def test_search_remembers_a_glimpse_from_earlier_in_the_round():
+    # The same glimpse as in the test above, but 20 seconds ago, from an earlier
+    # lookout. A search keeps every sighting since its round began, so the cell
+    # stays unsafe.
+    mission = Mission()
+    mission.state = "FIND_BOXES"
+    mission.robot_cell = (3, 0)
+    mission._safe, mission._searched_from = {(2, 0), (3, 0)}, {(2, 0), (3, 0)}
+    mission._search_origin = (2, 0)
+    mission._lookouts_left = 5
+    bx, by = maze.cell_center((3, 1))
+    tag = maze.grid_to_map(Pose(bx, by - settings.BOX_SIZE / 2, -math.pi / 2))
+    mission._detections = [TagDetection(settings.BLOCK_TAG, tag.x, tag.y, tag.theta, 1.0 + 0.1 * i) for i in range(4)]
+    here = maze.grid_to_map(Pose(*maze.cell_center((3, 0)), math.pi / 2))
+    mission.update(21.0, Pose(0.0, 0.0, 0.0), here)
+    assert (3, 1) not in mission._safe
+    assert not any("looking from cell (3, 1)" in text for _, text in mission.events)
+
+
+def test_search_avoids_the_cell_a_lost_box_was_pushed_into():
+    # The block was pushed toward the target and then never seen again. It is
+    # most likely in that cell, just unseen, so the new search must not count
+    # that cell as safe to walk into.
+    mission = Mission()
+    x, y = maze.cell_center((1, 1))
+    mission.map_pose = maze.grid_to_map(Pose(x, y + 0.05, -math.pi / 2))
+    mission.state, mission.robot_cell = "CHECK", (1, 1)
+    mission._push = {"box": "block", "dir": "S", "from": (1, 1), "to": maze.TARGET, "topup": False, "line": (0, -1)}
+    mission._extra_backups = 2  # it already backed up twice and still can't see it
+    mission._finish_check()
+    assert mission.state == "FIND_BOXES", mission.events[-1]
+    mission._next_lookout()
+    assert maze.TARGET not in mission._safe

@@ -4,9 +4,10 @@
     ros2 run maze_pusher mission --ros-args -p mode:=measure   # just print box estimates
     ros2 run maze_pusher mission --ros-args -p layout:=L1 -p localization:=slam   # SLAM, not AMCL
 
-Reads   TF odom -> base_link (wheel odometry), TF map -> base_link (AMCL or SLAM),
-        /aruco_markers (the tag detector, poses in the camera frame),
-        /amcl_pose (only with AMCL, to confirm it took our start pose)
+Reads   TF odom -> base_link (wheel odometry), TF map -> odom (AMCL's or SLAM's
+        newest correction to the odometry), /aruco_markers (the tag detector,
+        poses in the camera frame), /scan (the LiDAR, to stop a back-up before
+        a wall), /amcl_pose (only with AMCL, to confirm it took our start pose)
 Sends   /cmd_vel, /initialpose (only with AMCL, seeds it at the start cell),
         /maze_pusher/markers (maze, box estimates, and plan for RViz)
 Saves   one CSV per run in log_dir (default ~/maze_pusher_logs)
@@ -21,7 +22,13 @@ Safeguards for the real robot, which the plain-Python mission can't see:
 - Time each tag sighting by when it arrived here, not by the robot's clock,
   which can be off from this computer's by seconds or hours.
 - Stop if odometry stops updating (a Wi-Fi drop or a crashed driver), instead
-  of steering by an old position.
+  of steering by an old position. Do the same if localization stops updating
+  (usually because /scan stopped).
+- Put the robot on the map with localization's newest map -> odom correction
+  applied to odometry. Asking TF for map -> base_link instead would be about a
+  second late: AMCL stamps each correction 1 s ahead (transform_tolerance), and
+  TF answers at the newest odometry time, which picks the correction AMCL made
+  a second earlier.
 - Ctrl-C, closing the terminal, or a crash all send a stop and save the log.
 """
 import csv
@@ -44,7 +51,7 @@ from visualization_msgs.msg import Marker, MarkerArray
 
 from maze_pusher import box_estimator, frames, maze, motion, settings
 from maze_pusher.box_estimator import TagDetection
-from maze_pusher.geometry import Pose
+from maze_pusher.geometry import Pose, compose
 from maze_pusher.mission import NEXT_CELL_VISIBLE, TAGS, Mission
 
 CONTROL_PERIOD = 0.05
@@ -87,6 +94,8 @@ class MissionNode(Node):
         self.slam_since = None      # when SLAM's first map pose arrived
         self.last_odom_stamp = None
         self.last_odom_change = 0.0
+        self.last_map_stamp = None
+        self.last_map_change = 0.0
         self.rear_gap, self.rear_gap_time = math.inf, -math.inf  # from the latest LiDAR scan
         self.next_print = 2.0
         self.create_timer(CONTROL_PERIOD, self.tick)
@@ -129,10 +138,10 @@ class MissionNode(Node):
         when = Time() if stamp is None else Time.from_msg(stamp)
         return self.tf_buffer.lookup_transform(parent, child, when)
 
-    def pose(self, parent):
-        """The robot's pose in the parent frame, and the stamp it was measured at (None, None if not ready)."""
+    def pose(self, parent, child="base_link"):
+        """The child frame's newest pose in the parent frame, and its stamp (None, None if not ready)."""
         try:
-            tf = self.lookup(parent, "base_link")
+            tf = self.lookup(parent, child)
         except TransformException:
             return None, None
         t, q = tf.transform.translation, tf.transform.rotation
@@ -142,15 +151,20 @@ class MissionNode(Node):
     def new_detections(self):
         """Move waiting tag messages into the map frame.
 
-        Where the camera was comes from TF at the image's own stamp (robot clock,
-        same as the robot's TF, so they match). When the sighting happened, for
-        the mission's "is it fresh?" checks, is when it arrived here (our clock).
+        Where the camera was, in the odom frame, comes from TF at the image's
+        own stamp (robot clock, same as the robot's TF, so they match). Then
+        localization's newest correction moves it onto the map, the same one
+        the robot's own map pose uses. When the sighting happened, for the
+        mission's "is it fresh?" checks, is when it arrived here (our clock).
         """
+        correction, _ = self.pose("map", "odom")
         out, keep = [], []
         for arrived, msg in self.pending:
             try:
-                tf = self.lookup("map", msg.header.frame_id, msg.header.stamp).transform
+                tf = self.lookup("odom", msg.header.frame_id, msg.header.stamp).transform
             except TransformException:
+                tf = None
+            if tf is None or correction is None:
                 if self.seconds() - arrived < 1.0:
                     keep.append((arrived, msg))  # TF may not have caught up yet
                 continue
@@ -161,8 +175,9 @@ class MissionNode(Node):
                 quaternion = (p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w)
                 if not all(math.isfinite(v) for v in position + quaternion):
                     continue  # the detector can return NaN for a bad tag
-                x, y, yaw = frames.tag_on_floor(translation, rotation, position, quaternion)
-                out.append(TagDetection(int(tag_id), x, y, yaw, arrived))
+                x, y, yaw = frames.tag_on_floor(translation, rotation, position, quaternion)  # odom frame
+                tag = compose(correction, Pose(x, y, yaw))                                    # map frame
+                out.append(TagDetection(int(tag_id), tag.x, tag.y, tag.theta, arrived))
         self.pending = keep
         return out
 
@@ -223,7 +238,8 @@ class MissionNode(Node):
     def tick(self):
         t = self.seconds()
         detections = self.new_detections()
-        (odom, odom_stamp), (map_pose, _) = self.pose("odom"), self.pose("map")
+        (odom, odom_stamp), (correction, map_stamp) = self.pose("odom"), self.pose("map", "odom")
+        map_pose = compose(correction, odom) if odom is not None and correction is not None else None
         if self.slam and not self.localized and map_pose is not None:
             self.place_grid(t, map_pose)
         if self.mode == "measure":
@@ -233,9 +249,11 @@ class MissionNode(Node):
             return
         if odom_stamp != self.last_odom_stamp:
             self.last_odom_stamp, self.last_odom_change = odom_stamp, t
+        if map_stamp != self.last_map_stamp:
+            self.last_map_stamp, self.last_map_change = map_stamp, t
         log = self.get_logger()
         if odom is None or map_pose is None:
-            log.info("waiting for TF odom and map -> base_link", throttle_duration_sec=2.0)
+            log.info("waiting for TF odom -> base_link and map -> odom", throttle_duration_sec=2.0)
             self.cmd_pub.publish(Twist())
             return
         if not self.localized:
@@ -246,6 +264,11 @@ class MissionNode(Node):
             return
         if t - self.last_odom_change > settings.ODOM_TIMEOUT:
             log.warning("odometry stopped updating; stopped until it comes back", throttle_duration_sec=2.0)
+            self.cmd_pub.publish(Twist())
+            return
+        if t - self.last_map_change > settings.MAP_TIMEOUT:
+            log.warning("localization stopped updating (is /scan publishing?); stopped until it comes back",
+                        throttle_duration_sec=2.0)
             self.cmd_pub.publish(Twist())
             return
         rear_gap = self.rear_gap if t - self.rear_gap_time < 1.0 else math.inf  # an old scan says nothing

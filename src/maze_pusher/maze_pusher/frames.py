@@ -74,9 +74,9 @@ def tag_in_camera(forward, left, yaw):
 
 
 def tag_on_floor(translation, rotation, tag_position, tag_quaternion):
-    """Move a camera-frame tag into the map frame and flatten it: (x, y, yaw).
+    """Move a camera-frame tag into a floor frame (odom or map) and flatten it: (x, y, yaw).
 
-    translation and rotation (x, y, z, w) are the map <- camera transform from TF.
+    translation and rotation (x, y, z, w) are that frame's <- camera transform from TF.
     yaw is the direction the tag's z axis points, projected onto the floor.
     """
     r = quaternion_to_matrix(*rotation)
