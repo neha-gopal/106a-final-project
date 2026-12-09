@@ -20,6 +20,11 @@ detector, and localization, picked with localization:=
 With either SLAM, run the mission with the same -p localization:=..., and
 restart this launch before every run: the map starts where the robot stands.
 Only one of them may run at a time: they all publish map -> odom.
+
+AMCL uses our settings in config/amcl.yaml; params_file:=stock uses
+TurtleBot3's own instead. map:= picks AMCL's map: maze (the default, the 12/5
+scan), maze_drawn (drawn from maze.py; only if every panel sits on its tape
+line), or the full path to another map's .yaml.
 """
 import os
 
@@ -75,10 +80,16 @@ def localization(context):
         return [IncludeLaunchDescription(PythonLaunchDescriptionSource(lab4), launch_arguments={"rviz": "false"}.items())]
     if mode in ("amcl", "true"):  # "true" was this argument's old default
         nav2 = os.path.join(get_package_share_directory("nav2_bringup"), "launch", "localization_launch.py")
-        params = LaunchConfiguration("params_file").perform(context) or turtlebot_params()
+        params = LaunchConfiguration("params_file").perform(context)
+        if params == "stock":
+            params = turtlebot_params()
+        map_yaml = LaunchConfiguration("map").perform(context)
+        if "/" not in map_yaml:  # just a name, like maze_drawn: a map in our maps/ folder
+            map_yaml = os.path.join(get_package_share_directory("maze_pusher"), "maps",
+                                    map_yaml.removesuffix(".yaml") + ".yaml")
         return [IncludeLaunchDescription(
             PythonLaunchDescriptionSource(nav2),
-            launch_arguments={"map": LaunchConfiguration("map").perform(context), "params_file": params,
+            launch_arguments={"map": map_yaml, "params_file": params,
                               "use_sim_time": "false", "autostart": "true"}.items())]
     if mode == "false":
         return []
@@ -86,14 +97,16 @@ def localization(context):
 
 
 def generate_launch_description():
-    default_map = os.path.join(get_package_share_directory("maze_pusher"), "maps", "maze.yaml")
+    our_amcl = os.path.join(get_package_share_directory("maze_pusher"), "config", "amcl.yaml")
 
     return LaunchDescription([
         DeclareLaunchArgument("robot", default_value="",
                               description="your TurtleBot's name if its camera is on /<name>/image_raw; leave out for /image_raw"),
         DeclareLaunchArgument("localization", default_value="amcl", description="amcl, slam, cartographer, or false"),
-        DeclareLaunchArgument("map", default_value=default_map, description="the saved maze map, for amcl"),
-        DeclareLaunchArgument("params_file", default_value="", description="AMCL settings; empty means TurtleBot3's"),
+        DeclareLaunchArgument("map", default_value="maze",
+                              description="AMCL's map: maze (the 12/5 scan), maze_drawn, or a full path"),
+        DeclareLaunchArgument("params_file", default_value=our_amcl,
+                              description="AMCL settings: ours by default, stock for TurtleBot3's"),
         camera_transform_node(),
         OpaqueFunction(function=tag_detector),
         OpaqueFunction(function=localization),

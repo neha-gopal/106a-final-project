@@ -61,9 +61,13 @@ def write_pgm(path, rows):
 
 
 def pixel(x, y, rows, resolution, origin):
-    """(row, column) of a map-frame point; row 0 is the top of the image."""
-    col = math.floor((x - origin[0]) / resolution)
-    row = len(rows) - 1 - math.floor((y - origin[1]) / resolution)
+    """(row, column) of the pixel AMCL reads at a map-frame point; row 0 is the top of the image.
+
+    AMCL rounds to the nearest pixel where it should round down, so it reads
+    every pixel half a pixel off, and MAP_TO_GRID allows for that (see maze.py).
+    """
+    col = math.floor((x - origin[0]) / resolution + 0.5)
+    row = len(rows) - 1 - math.floor((y - origin[1]) / resolution + 0.5)
     return row, col
 
 

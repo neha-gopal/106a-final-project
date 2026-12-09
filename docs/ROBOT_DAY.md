@@ -60,14 +60,14 @@ ros2 run nav2_map_server map_saver_cli -f src/maze_pusher/maps/maze
 colcon build --packages-select maze_pusher
 ```
 
-If mapping goes badly and the maze was built exactly to the plan's measurements, a drawn map is a backup. It lines up with the grid perfectly:
+A second map, drawn straight from `maze.py`, is installed too. It puts every wall exactly where the plan does, so it only fits if every panel sits on its tape line. Step 4 says how to choose between the two. To use the drawn one, add `map:=maze_drawn` to every `robot.launch.py` command. It is drawn in the same frame as the 12/5 scan, so the same `MAP_TO_GRID` works with both maps and nothing else changes. If you ever change `MAP_TO_GRID`, draw it again:
 
 ```bash
-ros2 run maze_pusher make_map src/maze_pusher/maps/maze
+ros2 run maze_pusher make_map src/maze_pusher/maps/maze_drawn
 colcon build --packages-select maze_pusher
 ```
 
-If you use the drawn map, also set `MAP_TO_GRID = Pose(0.0, 0.0, 0.0)` in `maze.py`, because the drawn map already sits on the grid. The current `(-0.72, 0.01)` is only for the Cartographer map. Either way, rebuild after saving the map. The launch file loads the map from the installed copy, so a map saved without a rebuild isn't found.
+Rebuild after saving any map. The launch file loads the map from the installed copy, so a map saved without a rebuild isn't found.
 
 **4. Check that the map lines up with the grid.** Start everything, with the robot back on cell (2,0) facing east. Put the point midway between the wheels (`base_link`) on the cross; it is about 3 cm ahead of the middle of the round top, so don't center the top:
 
@@ -76,7 +76,7 @@ ros2 launch maze_pusher robot.launch.py robot:=<robot name>
 ros2 run maze_pusher mission --ros-args -p mode:=measure      # second terminal
 ```
 
-Open RViz (`rviz2`), set the fixed frame to `map`, and add a Map display (`/map`), a TF display, and a MarkerArray display (`/maze_pusher/markers`). The black lines are the walls from `maze.py`. They should sit on the walls in the map. If they are shifted or turned, measure the shift and angle and put them in `MAP_TO_GRID` in `maze.py`. Even 1° matters for the far cells. Then draw in any wall the scan missed, and rebuild:
+Open RViz (`rviz2`), set the fixed frame to `map`, and add a Map display (`/map`), a TF display, a MarkerArray display (`/maze_pusher/markers`), and a LaserScan display (`/scan`). The black lines are the walls from `maze.py`, and the scan's dots are what the LiDAR sees. Turn the robot slowly in place with teleop (`ros2 run turtlebot3_teleop teleop_keyboard` in a third terminal). The dots should stay on the black lines all the way around. The gray map image may look half a pixel off from both (2.5 cm on the scan, about 1 cm on the drawn map). That's expected: AMCL reads every map pixel half a pixel off, and `MAP_TO_GRID` allows for it. With the scan map, if the dots are shifted or turned from the black lines by the same amount everywhere, measure the shift and angle and add them to `MAP_TO_GRID` in `maze.py`. Even 1° matters for the far cells. Then draw in any wall the scan missed, and rebuild:
 
 ```bash
 ros2 run maze_pusher fill_map src/maze_pusher/maps/maze
@@ -85,7 +85,14 @@ colcon build --packages-select maze_pusher
 
 It only adds walls from `maze.py` where the map has none within 10 cm, and keeps the untouched scan as `maze_scan.pgm`. Skip it for the drawn map, which already has every wall.
 
-**5. Measure how accurate a box position is.** Still in measure mode, put the block on 3 or 4 taped cell centers in turn, and drive up to it from different cells. Every 2 seconds the terminal prints the block's estimated center, cell, and rotation. Compare them with the tape. Set `SHORTFALL_NOISE` in `settings.py` just above the spread you see. If the centers are off by more than 2–3 cm, tune AMCL in a copy of its parameter file (for example, lower `update_min_d`) before trusting the 5 cm checks.
+**Choose the map.** Start with the default, the 12/5 scan. On 12/5 its outer walls stood about 5 cm outside the plan's lines on every side, while the inside walls matched within about 3 cm. So first tape-measure the maze across row 2 (the second row from the top, which has no walls across it), from the inside of the west wall to the inside of the east wall. Built to the plan, it's about 162 cm (64 inches, less a panel's thickness); on 12/5 it was about 170 cm. If every panel now sits on its tape line, restart the launch with `map:=maze_drawn` and look at the dots again. Use the map whose walls the dots sit on, and pass the same `map:=` on every run. With every panel on its tape, the drawn map did best in the simulator: about 1 cm of position error, against about 4 cm for the 12/5 scan.
+
+Then two quick checks:
+
+1. Drive the robot onto 3 or 4 crosses with teleop. Measure mode prints the robot's position in the grid every 2 seconds. A cross is at 40.6 cm times its cell numbers, so the start cross (2,0) is at (81.3, 0.0). Each should be within about 2 cm. If every cross is off by the same amount, add that amount (printed minus cross) to `MAP_TO_GRID`, draw the drawn map again, and rebuild.
+2. While the robot turns, run `ros2 topic hz /amcl_pose`. It should be close to `ros2 topic hz /scan`. If it's much slower, AMCL can't keep up with 5000 particles: lower `min_particles` and `max_particles` in `src/maze_pusher/config/amcl.yaml` to 2000 and rebuild.
+
+**5. Measure how accurate a box position is.** Still in measure mode, put the block on 3 or 4 taped cell centers in turn, and drive up to it from different cells. Every 2 seconds the terminal prints the block's estimated center, cell, and rotation. Compare them with the tape. Set `SHORTFALL_NOISE` in `settings.py` just above the spread you see. If the centers are off by more than 2–3 cm, check the robot's own position on a cross first (step 4). If that is off too, the error is in localization (`MAP_TO_GRID`, the map, or AMCL's settings in `src/maze_pusher/config/amcl.yaml`), not the camera.
 
 **6. Test pushes.** Run layout L1 a few times (see "Every run" below) and look at the CSV logs. Each push records where the box was planned to go and where it was measured. Also compare the odometry push distance with the tape to see how much the wheels slip.
 
@@ -95,7 +102,7 @@ It only adds walls from `maze.py` where the map has none within 10 cm, and keeps
 
 1. Put the boxes on their taped cell centers for the layout (the plan's Section 9 table, or `LAYOUTS` in `maze.py`).
 2. Put the robot on cell (2,0), facing east, with the point midway between its wheels on the cross.
-3. Terminal 1: `ros2 launch maze_pusher robot.launch.py robot:=<robot name>`
+3. Terminal 1: `ros2 launch maze_pusher robot.launch.py robot:=<robot name>`, plus `map:=maze_drawn` if you chose the drawn map in step 4.
 4. Terminal 2, to record everything for later:
 
    ```bash
@@ -117,6 +124,7 @@ For the videos, record one uncut run per layout with RViz's view of the plan ins
 | What you see | Likely cause |
 | --- | --- |
 | `waiting for TF odom and map -> base_link` | AMCL hasn't started or isn't localized, the map didn't load, or Cartographer is still running. |
+| In RViz the scan's dots slide off the black lines and stay off, or the robot's position jumps | AMCL lost track. Put the robot back on the (2,0) cross and restart the launch. If it keeps happening, try TurtleBot3's own AMCL settings by adding `params_file:=stock` to the launch. |
 | `can't see the block` every time | Wrong tag ID or tag size for the detector's table, `robot:=` doesn't match the camera topic (see the top of Session 1), or the box is closer than the camera can read. Try a bigger `BACKUP_MARGIN`. |
 | Box positions off by the same amount everywhere | The camera numbers in `settings.py`, or `MAP_TO_GRID` in `maze.py`. |
 | The robot stops a little short of a heading and sits there | The wheels ignore very slow turns. Raise `MIN_TURN_RATE`. |

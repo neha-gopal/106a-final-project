@@ -51,10 +51,14 @@ LAYOUTS = {
 }
 
 # Where the grid frame sits in the map frame (x, y, angle). With AMCL on the
-# saved map, measure it in RViz after making the map (plan Section 5); zero
-# means the map and grid match. Only with SLAM instead of AMCL, the mission
-# replaces it at the start of every run (place_grid_at_start below).
-MAP_TO_GRID = Pose(-0.72, 0.01, 0.0)
+# saved map, measure it in RViz (plan Section 5): change it until maze.py's
+# black lines sit on the LiDAR dots. Don't line them up with the gray map
+# image, which looks half a pixel off: AMCL reads every map pixel half a pixel
+# toward -x and -y. On the 12/5 scan that is (-0.72, 0.01), lined up with the
+# image by eye, minus half a 5 cm pixel. make_map draws its map in this frame
+# too. Only with SLAM instead of AMCL, the mission replaces it at the start of
+# every run (place_grid_at_start below).
+MAP_TO_GRID = Pose(-0.745, -0.015, 0.0)
 
 DIRECTIONS = {"N": (0, 1), "E": (1, 0), "S": (0, -1), "W": (-1, 0)}
 HEADINGS = {"E": 0.0, "N": math.pi / 2, "W": math.pi, "S": -math.pi / 2}
