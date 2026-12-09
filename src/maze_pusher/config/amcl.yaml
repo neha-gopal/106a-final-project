@@ -1,0 +1,52 @@
+# Our AMCL settings. This is TurtleBot3's own file (turtlebot3_navigation2,
+# param/humble/burger.yaml), cut down to the two nodes robot.launch.py starts.
+# Only the values marked "was" are changed, for our small maze.
+# robot.launch.py uses this file; params_file:=stock goes back to TurtleBot3's.
+amcl:
+  ros__parameters:
+    use_sim_time: False
+    # How far AMCL spreads its guesses on each move, as a share of the move.
+    # 0.2 allows about 45% error; these allow about 7% on turns (the heading
+    # comes from the gyro) and 14% on distance (the wheels slip when pushing).
+    alpha1: 0.005          # was 0.2; turning error from turning
+    alpha2: 0.005          # was 0.2; turning error from driving
+    alpha3: 0.02           # was 0.2; distance error from driving
+    alpha4: 0.005          # was 0.2; distance error from turning
+    alpha5: 0.2
+    base_frame_id: "base_footprint"
+    beam_skip_distance: 0.5
+    beam_skip_error_threshold: 0.9
+    beam_skip_threshold: 0.3
+    do_beamskip: false
+    global_frame_id: "map"
+    lambda_short: 0.1
+    laser_likelihood_max_dist: 2.0
+    laser_max_range: 2.5   # was 100.0; longer beams went out a gap in the maze into the room
+    laser_min_range: 0.16  # was -1.0; the LiDAR can't measure closer than 16 cm
+    laser_model_type: "likelihood_field"
+    max_beams: 120         # was 60
+    max_particles: 5000    # was 2000; min = max keeps the count fixed, because
+    min_particles: 5000    # was 500;  the automatic count kept dropping to the minimum
+    odom_frame_id: "odom"
+    pf_err: 0.05
+    pf_z: 0.99
+    recovery_alpha_fast: 0.0
+    recovery_alpha_slow: 0.0
+    resample_interval: 1   # must stay 1: AMCL only publishes a pose after it resamples
+    robot_model_type: "nav2_amcl::DifferentialMotionModel"
+    save_pose_rate: 0.5
+    sigma_hit: 0.05        # was 0.2; how close a LiDAR dot has to land to a wall on the map
+    tf_broadcast: true
+    transform_tolerance: 1.0
+    update_min_a: 0.02     # was 0.2;  update every degree of turning
+    update_min_d: 0.02     # was 0.25; or every 2 cm of driving
+    z_hit: 0.9             # was 0.5
+    z_max: 0.05
+    z_rand: 0.1            # was 0.5
+    z_short: 0.05
+    scan_topic: scan
+
+map_server:
+  ros__parameters:
+    use_sim_time: False
+    yaml_filename: "map.yaml"   # robot.launch.py's map:= replaces this

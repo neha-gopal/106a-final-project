@@ -1,15 +1,19 @@
 import math
 import pathlib
 
+import pytest
+
 from maze_pusher import fill_map, maze
 from maze_pusher.geometry import Pose
 
-MAP = str(pathlib.Path(__file__).resolve().parents[1] / "maps" / "maze")
+MAPS = pathlib.Path(__file__).resolve().parents[1] / "maps"
+MAP = str(MAPS / "maze")
 
 
-def test_every_maze_wall_is_in_the_map():
-    resolution, origin = fill_map.read_yaml(MAP)
-    rows = fill_map.read_pgm(MAP + ".pgm")
+@pytest.mark.parametrize("name", ["maze", "maze_drawn"])
+def test_every_maze_wall_is_in_the_map(name):
+    resolution, origin = fill_map.read_yaml(str(MAPS / name))
+    rows = fill_map.read_pgm(str(MAPS / name) + ".pgm")
     for a, b in maze.WALLS:
         for row, col in fill_map.wall_pixels(a, b, rows, resolution, origin):
             assert fill_map.wall_near(rows, row, col), f"wall {a}-{b} is missing at pixel {(row, col)}"

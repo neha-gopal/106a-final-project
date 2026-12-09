@@ -227,7 +227,7 @@ class MissionNode(Node):
         if self.slam and not self.localized and map_pose is not None:
             self.place_grid(t, map_pose)
         if self.mode == "measure":
-            self.measure(t, detections)
+            self.measure(t, detections, map_pose)
             return
         if self.finished:
             return
@@ -261,8 +261,8 @@ class MissionNode(Node):
             self.cmd_pub.publish(Twist())
             self.save_log()
 
-    def measure(self, t, detections):
-        """Session 1 helper: print each box's estimate every 2 seconds."""
+    def measure(self, t, detections, map_pose):
+        """Session 1 helper: print the robot's position and each box's estimate every 2 seconds."""
         if self.slam and not self.localized:
             self.get_logger().info("waiting for SLAM to place the grid (is /scan publishing?)", throttle_duration_sec=2.0)
             return  # until then, cells would be wrong
@@ -270,6 +270,10 @@ class MissionNode(Node):
         if t < self.next_print:
             return
         self.next_print = t + 2.0
+        if map_pose is not None:
+            g = maze.map_to_grid(map_pose)
+            self.get_logger().info(f"robot: ({100 * g.x:.1f}, {100 * g.y:.1f}) cm, cell {maze.cell_of(g.x, g.y)}, "
+                                   f"heading {math.degrees(g.theta):+.1f} deg")
         for name, tag in TAGS.items():
             e = box_estimator.estimate(self.measured, tag)
             if e is None:

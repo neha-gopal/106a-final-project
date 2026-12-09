@@ -66,12 +66,13 @@ After Session 1, put the measured numbers into the CAPITAL constants at the top 
 | [sim/world.py](maze_pusher/sim/world.py) | The 2D simulator: robot, boxes, pushing, odometry slip, AMCL error, tag detections. | |
 | [geometry.py](maze_pusher/geometry.py) | Poses, composing and inverting them, and the shared `wrap` for angle errors. | 5, 7 |
 | [sim_node.py](maze_pusher/sim_node.py) | ROS wrapper that makes the simulator look exactly like the robot on topics and TF. | |
-| [make_map.py](maze_pusher/make_map.py) | Draws the maze map from `maze.py` (a backup for the Cartographer map). | 4 |
+| [make_map.py](maze_pusher/make_map.py) | Draws the maze map from `maze.py` (`map:=maze_drawn`), in the same frame as the 12/5 scan. | 4 |
 | [fill_map.py](maze_pusher/fill_map.py) | Draws `maze.py`'s walls into the Cartographer map where the scan missed them, so AMCL has every wall to match. | 4 |
 | [sim/runner.py](maze_pusher/sim/runner.py) | Plays one whole run of the mission against the simulator (used by the tests and `sim/`). | 9 |
 | [launch/](launch/) | `robot.launch.py` for the TurtleBot and `sim.launch.py` for the simulator. | |
+| [config/amcl.yaml](config/amcl.yaml) | Our AMCL settings: TurtleBot3's own, with the values we changed marked. | |
 | [launch_parts.py](maze_pusher/launch_parts.py) | The camera transform node that both launch files share. | 5 |
-| [maps/](maps/README.md) | Where the Session 1 map goes. | 4 |
+| [maps/](maps/README.md) | The 12/5 scan (`maze`, the default) and the map drawn from `maze.py` (`maze_drawn`). | 4 |
 | [test/](test/) | The tests: planner, estimator, frames, motion, simulator, and whole runs. | 9 |
 
 ## What you need to know, and what you can skip
@@ -83,7 +84,7 @@ You present this code, and the questions will test whether you understand it. Yo
 | Every line | `planner.py`, `motion.py`, `box_estimator.py`, `maze.py`, `settings.py` | They're short (40–120 lines), and they hold the ideas below. Expect questions on them. |
 | Every decision | `mission.py` | It's long because it queues up many small steps. Know the states, what the robot decides after each push, and the three search rules in `_next_lookout`. Skip the queueing helpers. |
 | The idea only | `frames.py`, `geometry.py` | The camera-to-map rotation and small pose helpers. Know what goes in and what comes out (plan Section 5). |
-| What it does | `mission_node.py`, `launch/`, `launch_parts.py`, `make_map.py`, `fill_map.py` | The ROS wrapper: which topics go in and out, and what each launch file starts. The ROBOT_DAY guide covers what you need. |
+| What it does | `mission_node.py`, `launch/`, `config/`, `launch_parts.py`, `make_map.py`, `fill_map.py` | The ROS wrapper: which topics go in and out, and what each launch file starts. The ROBOT_DAY guide covers what you need. |
 | Skip | `sim/`, `sim_node.py`, the scripts in the top-level `sim/` folder | The simulator is a test tool, not part of the robot. Just know it exists, what it models, and that the same mission code runs in it. |
 
 ## The ideas worth explaining in the presentation
