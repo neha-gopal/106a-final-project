@@ -1,6 +1,6 @@
 """Watch our real mission code run in the simulator.
 
-    python3 sim/run_mission.py L3               # any layout: L1, L3, L4
+    python3 sim/run_mission.py L3               # any layout: L1, L3, L4, L5
     python3 sim/run_mission.py L3 --seed 4      # different noise
     python3 sim/run_mission.py L1 --no-window   # just print what happened
     python3 sim/run_mission.py L3 --gif sim/demo.gif
@@ -8,6 +8,7 @@
 import argparse
 
 import setup_path  # noqa: F401
+from maze_pusher import maze
 from maze_pusher.sim.runner import run
 
 
@@ -66,6 +67,9 @@ def main():
         print("the mission said UNSOLVABLE (a pass for L4, which has no plan)")
     elif "block" in sim.boxes:
         print(f"the block is really {100 * sim.block_error():.1f} cm from the target center (pass: within 5 cm)")
+    if maze.LAYOUTS[args.layout].get("leave"):
+        cell = maze.cell_of(sim.robot.x, sim.robot.y)
+        print(f"the robot really ended in cell {cell} (pass: the exit, {maze.EXIT})")
     if not (args.no_window or args.gif):
         import matplotlib.pyplot as plt
         plt.show()

@@ -33,6 +33,24 @@ def test_L3_moves_the_obstacle_out_of_the_way():
     assert pushes(moves) == [("obstacle", "W"), ("block", "S")]
 
 
+def test_L5_pushes_the_obstacle_north_then_leaves():
+    moves = plan(maze.START, *layout("L5"), exit=maze.EXIT)
+    assert pushes(moves) == [("obstacle", "N"), ("block", "S")]
+    assert [(m.kind, m.direction) for m in moves[-5:]] == [("walk", d) for d in "NWNEN"]
+    cell = maze.START
+    for m in moves:
+        cell = maze.neighbor(cell, m.direction)
+    assert cell == maze.EXIT
+
+
+def test_L3_has_no_way_out():
+    # L3's obstacle can only go west into (0, 2), the one way to the exit, so
+    # the block can be delivered but the robot can't leave. That's why L5 uses
+    # different boxes.
+    assert plan(maze.START, *layout("L3")) is not None
+    assert plan(maze.START, *layout("L3"), exit=maze.EXIT) is None
+
+
 def test_L3_has_no_plan_if_the_obstacle_were_a_wall():
     block, obstacle = layout("L3")
     walls = {frozenset({obstacle, maze.neighbor(obstacle, d)}) for d in maze.DIRECTIONS}
@@ -61,6 +79,7 @@ def test_push_cost_does_not_change_the_answers():
             assert count_pushes(plan(maze.START, *layout("L1"))) == 1
             assert count_pushes(plan(maze.START, *layout("L3"))) == 2
             assert plan(maze.START, *layout("L4")) is None
+            assert count_pushes(plan(maze.START, *layout("L5"), exit=maze.EXIT)) == 2
         finally:
             planner.PUSH_COST = 3
 

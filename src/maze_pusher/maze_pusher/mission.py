@@ -1,7 +1,8 @@
 """The whole task as one state machine (plan Section 8).
 
     LOCALIZE -> FIND_BOXES -> PLAN -> DRIVE_TO_PUSH -> PUSH -> CHECK -> PLAN ...
-    ending in DONE, UNSOLVABLE, or FAILED.
+    ending in DONE, UNSOLVABLE, or FAILED. In L5, a delivered block leads
+    from PLAN to LEAVE (walk out of the maze) and then to DONE.
 
 PLAN is the hub: it replans from each box's last measured cell. After every
 push the robot backs up, re-measures the box, and decides: carry on, top up a
@@ -40,8 +41,9 @@ class Do:
 
 
 class Mission:
-    def __init__(self, expect_obstacle=False):
+    def __init__(self, expect_obstacle=False, leave=False):
         self.needed = ["block"] + (["obstacle"] if expect_obstacle else [])
+        self.exit = maze.EXIT if leave else None  # L5: walk out to here once the block is on the target
         self.state = "LOCALIZE"
         self.result = None          # "DONE", "UNSOLVABLE", or "FAILED" when finished
         self.estimates = {}         # box name -> BoxEstimate, grid frame
@@ -70,7 +72,8 @@ class Mission:
         self._safe = set()          # cells seen to be empty this round: safe to walk through
         self._searched_from = set()
         self._search_origin = maze.START
-        self._lost_at = {}          # box name -> the cell it was pushed into just before it went missing
+        self._lost_at = {}          # box name -> the cells it should be in (pushed from and into) when it went missing
+        self._motion_cell = None    # the cell the current motion started in (for the box-cell fence)
         self._last_push_dir = None
         self._check_since = 0.0
         self._look_since = 0.0      # when the look before a push began
@@ -99,8 +102,11 @@ class Mission:
                 seconds, make = self._steps.pop(0)
                 self._motion = make()
                 self._deadline = t + seconds
+                self._motion_cell = maze.cell_of(*self.grid_pose()[:2])
             if t > self._deadline:
                 self._timed_out()
+                continue
+            if self._driving_into_a_box_cell():
                 continue
             v, w = self._motion.step(odom, dt)
             if not self._motion.done:
@@ -128,8 +134,15 @@ class Mission:
         elif self.state == "CHECK":
             self._finish_check()
         elif self.state == "RECOVER":
+            self.robot_cell = maze.cell_of(*self.grid_pose()[:2])
             self.state = "PLAN"
             self._plan_next()
+        elif self.state == "LEAVE":
+            here = maze.cell_of(*self.grid_pose()[:2])
+            if here == self.exit:
+                self._finish("DONE", f"left the maze; {self._target_text()}")
+            else:
+                self._went_wrong(f"the walk out ended in cell {here}, not the exit")
 
     # ---- FIND_BOXES ----
 
@@ -204,6 +217,8 @@ class Mission:
             self._steps.append((1.0, lambda c=lookout: Do(lambda: setattr(self, "robot_cell", c))))
             self.state = "LOOKOUT"  # search again when the walk is done
             return
+        if self._clear_the_way():
+            return
         hint = "" if NEXT_CELL_VISIBLE else " (the camera can't read a tag in the next cell; tilt it down, see TAG_MIN_X)"
         self._fail(f"could not find the {', '.join(missing)}{hint}")
 
@@ -221,12 +236,7 @@ class Mission:
         3. Look next from the safe cell closest to where this search round began,
            so the robot searches outward in rings. Ties go to the shorter walk.
         """
-        occupied = {e.cell for e in self.estimates.values()}
-        occupied |= {cell for name, cell in self._lost_at.items() if name in self._missing()}
-        for tag in TAGS.values():  # a box seen even once this round, too few times to trust, might still be there
-            e = box_estimator.estimate(self._detections, tag, self._round_since)
-            if e is not None:
-                occupied.add(e.cell)
+        occupied = self._maybe_occupied()
         here = self.robot_cell
         for d in maze.DIRECTIONS:                                   # rule 1
             cell = maze.neighbor(here, d)
@@ -248,6 +258,60 @@ class Mission:
         _, _, cell, path = min(options)
         return cell, path
 
+    def _maybe_occupied(self):
+        """Cells that hold a box or might: measured boxes, where a lost box was last
+        pushed, and where a tag was seen even once this round (too few times to trust)."""
+        occupied = {e.cell for e in self.estimates.values()}
+        occupied |= self._lost_cells()
+        for tag in TAGS.values():
+            e = box_estimator.estimate(self._detections, tag, self._round_since)
+            if e is not None:
+                occupied.add(e.cell)
+        return occupied
+
+    def _clear_the_way(self):
+        """L5 only: the block is still missing and the obstacle blocks the way on. Push it aside.
+
+        In L5 the obstacle sits in the only corridor up to the middle row, and
+        the block can't be seen from any cell below it. So instead of giving
+        up, the robot looks for one push of the obstacle that it can reach
+        through safe cells and that opens up cells it couldn't reach before.
+        After the push it checks the obstacle as usual, then searches again.
+
+        The obstacle lands in a cell the camera couldn't check. If the block
+        were hiding there, the push would stall, time out, and the check would
+        look at both boxes. That is why only L5, where the robot has to get
+        through anyway, does this; elsewhere a missing box still ends in FAILED.
+        Returns True if a push was queued.
+        """
+        if self.exit is None or self._missing() != ["block"]:
+            return False
+        here, box = self.robot_cell, self.estimates["obstacle"].cell
+        cells = {(c, r) for c in range(maze.SIZE) for r in range(maze.SIZE)}
+        occupied = self._maybe_occupied()
+        reach_now = {c for c in cells if planner.walk_path(here, c, {box}) is not None}
+        options = []
+        for d, (dc, dr) in maze.DIRECTIONS.items():
+            stand = (box[0] - dc, box[1] - dr)  # where the robot stands to push the obstacle in direction d
+            beyond = maze.neighbor(box, d)      # where the obstacle ends up
+            if not maze.inside(stand) or maze.blocked(stand, d) or maze.blocked(box, d) or beyond in occupied:
+                continue
+            path = planner.walk_path(here, stand, (cells - self._safe) | occupied)  # only through safe cells
+            if path is None:
+                continue
+            reach_after = {c for c in cells if planner.walk_path(box, c, {beyond}) is not None}
+            if reach_after - reach_now:  # the push opens up somewhere new
+                options.append((len(path), d, path))
+        if not options:
+            return False
+        _, d, path = min(options)
+        self._event(f"the obstacle blocks the way to cells we haven't seen; pushing it {d} out of the way")
+        self.state = "DRIVE_TO_PUSH"
+        self._queue_go_to_cell_center()
+        self._queue_walk(path)
+        self._queue_look_then_push(planner.Move("push", d, "obstacle"))
+        return True
+
     # ---- PLAN and DRIVE_TO_PUSH ----
 
     def _plan_next(self):
@@ -260,15 +324,13 @@ class Mission:
                 self._start_search()
             return
         block = self.estimates["block"]
-        if block.cell == maze.TARGET:
+        delivered = block.cell == maze.TARGET
+        if delivered and self.exit is None:
             # Already in the target cell. If it is still over 5 cm off, the error is
             # sideways or in the estimate, and no push from here can fix it.
-            note = ""
-            if self._target_error() > settings.DONE_TOLERANCE:
-                note = " (over 5 cm by our estimate; check it with the ruler)"
-            self._finish("DONE", f"block is {100 * self._target_error():.1f} cm from the target center{note}")
+            self._finish("DONE", self._target_text())
             return
-        if self.pushes >= settings.MAX_PUSHES:
+        if not delivered and self.pushes >= settings.MAX_PUSHES:
             self._fail("too many pushes")
             return
         obstacle = self.estimates.get("obstacle")
@@ -277,9 +339,20 @@ class Mission:
             self._fail(f"a box estimate is on the robot's own cell {self.robot_cell}")
             return
         self.plan_start = self.robot_cell
-        self.plan = planner.plan(self.robot_cell, block.cell, obstacle.cell if obstacle else None)
+        self.plan = planner.plan(self.robot_cell, block.cell, obstacle.cell if obstacle else None, exit=self.exit)
         if self.plan is None:
-            self._finish("UNSOLVABLE", "no sequence of pushes can get the block to the target")
+            if delivered:
+                self._fail("the block is on the target, but a box blocks the way out")
+            else:
+                self._finish("UNSOLVABLE", "no sequence of pushes can get the block to the target"
+                             + (" and the robot out" if self.exit else ""))
+            return
+        if delivered and all(move.kind == "walk" for move in self.plan):
+            # L5: the block is on the target, so walk out of the maze.
+            self._event(f"leaving the maze: {planner.describe(self.plan)}")
+            self.state = "LEAVE"
+            self._queue_go_to_cell_center()
+            self._queue_walk([move.direction for move in self.plan])
             return
         if not self.plan or all(move.kind == "walk" for move in self.plan):
             self._fail("the plan has no push in it")
@@ -414,7 +487,7 @@ class Mission:
         back = max(0.05, (pose.x - center[0]) * dx + (pose.y - center[1]) * dy + settings.BACKUP_MARGIN)
         self._extra_backups = 0
         self._steps.append((1.0, lambda: Do(lambda: setattr(self, "_check_since", self.time))))
-        self._queue_back_up(back)
+        self._queue_back_up(back, maze.HEADINGS[push["dir"]])  # square with the corridor, see BackUp
         self._queue_wait(settings.LOOK_TIME)
 
     def _finish_check(self):
@@ -426,12 +499,31 @@ class Mission:
             if self._extra_backups < 2:
                 self._extra_backups += 1
                 self._event(f"can't see the {name} yet; backing up a little more")
-                self._queue_back_up(settings.RECOVER_BACKUP)
+                self._queue_back_up(settings.RECOVER_BACKUP, maze.HEADINGS[push["dir"]])
                 self._queue_wait(settings.LOOK_TIME)
+                return
+            if maze.cell_of(*self.grid_pose()[:2]) == push["to"]:
+                # The back-ups couldn't get the robot out of the cell the box went into, so the box is
+                # probably right in front of it, too close to see. Turning or searching from here would
+                # shove it, or walk past it and get the robot trapped behind it. Stop instead.
+                self._fail(f"couldn't back away from the {name}: it's probably right in front of the robot")
+                return
+            if self._extra_backups == 2:
+                # Last try before calling it lost: face the cell it should be in, so it's in the
+                # middle of the picture, and look twice as long.
+                self._extra_backups += 1
+                self._event(f"still can't see the {name}; facing the cell it should be in and looking longer")
+                tx, ty = maze.cell_center(push["to"])
+                g = self.grid_pose()
+                self._queue_turn(math.atan2(ty - g.y, tx - g.x))
+                self._queue_wait(2 * settings.LOOK_TIME)
                 return
             self._event(f"lost the {name}; searching")
             self.estimates.pop(name, None)
-            self._lost_at[name] = push["to"]  # so the search won't walk into it blind
+            # It should be in the cell it was pushed into, or still in the one it left if the push was
+            # short (then it can be too close to see). The search won't walk into either, so the robot
+            # never ends up past the box, on the wrong side of it.
+            self._lost_at[name] = {push["from"], push["to"]}
             self.corrections += 1
             self.state = "PLAN"
             self._plan_next()
@@ -455,11 +547,13 @@ class Mission:
             if expected == maze.TARGET and needs_topup:
                 self._queue_topup()
                 return
-            note = ""
-            if self._target_error() > settings.DONE_TOLERANCE:
-                # Not short, so the error is sideways or in the estimate; another push can't fix it.
-                note = " (over 5 cm by our estimate; check it with the ruler)"
-            self._finish("DONE", f"block is {100 * self._target_error():.1f} cm from the target center{note}")
+            # Not short, so any error over 5 cm is sideways or in the estimate; another push can't fix it.
+            if self.exit is not None:
+                self._event(f"the block is on the target: {self._target_text()}")
+                self.state = "PLAN"
+                self._plan_next()  # plans the walk out of the maze
+                return
+            self._finish("DONE", self._target_text())
             return
         if name == "block":
             # A turned block should come back square after its next push. If it doesn't, stop.
@@ -485,8 +579,11 @@ class Mission:
         self._plan_next()
 
     def _direction_changes_next(self):
+        if "block" not in self.estimates:  # L5's first push, before the block has been seen
+            return True
         obstacle = self.estimates.get("obstacle")
-        moves = planner.plan(self.robot_cell, self.estimates["block"].cell, obstacle.cell if obstacle else None)
+        moves = planner.plan(self.robot_cell, self.estimates["block"].cell, obstacle.cell if obstacle else None,
+                             exit=self.exit)
         nxt = next((m for m in moves or [] if m.kind == "push"), None)
         return nxt is None or nxt.direction != self._push["dir"] or nxt.box != self._push["box"]
 
@@ -497,22 +594,66 @@ class Mission:
     # ---- Problems ----
 
     def _timed_out(self):
+        self._went_wrong("push took too long" if self.state == "PUSH" else f"move took too long in {self.state}")
+
+    def _went_wrong(self, what):
+        """A move didn't go as planned: it took too long, a turn didn't happen, or a
+        drive headed into a box's cell. Stop it, back up, and replan from where AMCL
+        says the robot is (or, during a push, check the box). If this keeps
+        happening, the robot is probably stuck, so the run ends as FAILED.
+        """
         self._steps.clear()
         self._motion = None
         self.corrections += 1
         self._timeouts += 1
         self._last_push_dir = None  # it may be off its line now, so the next push re-centers first
         if self._timeouts >= settings.MAX_TIMEOUTS:
-            self._fail(f"{self._timeouts} moves took too long; the robot may be stuck")
+            self._fail(f"{self._timeouts} moves took too long or went wrong; the robot may be stuck")
             return
         if self.state == "PUSH":
-            self._event("push took too long; checking the box")
+            self._event(f"{what}; checking the box")
             self._start_check()
         else:
-            self._event(f"move took too long in {self.state}; backing up and replanning")
+            self._event(f"{what}; backing up and replanning")
             self.state = "RECOVER"
-            self.robot_cell = maze.cell_of(*self.grid_pose()[:2])
             self._queue_back_up(settings.RECOVER_BACKUP)
+
+    def _step_away_from_wall(self):
+        """Steps that move the robot UNSTICK_STEP forward or back, whichever is away from the nearest wall.
+
+        The robot can't move sideways, but a turn that got partway leaves it
+        facing a little toward or away from the wall it hit. The maze's walls,
+        seen from AMCL's pose, say which: a wall ahead means back up, a wall
+        behind means drive forward.
+        """
+        g = self.grid_pose()
+        c, s = math.cos(g.theta), math.sin(g.theta)
+        ahead, _ = min(((c * (x - g.x) + s * (y - g.y), math.hypot(x - g.x, y - g.y)) for x, y in maze.WALL_POINTS),
+                       key=lambda pair: pair[1])
+        if ahead > 0:
+            return [(settings.UNSTICK_STEP / settings.BACKUP_SPEED * 2 + 3.0,
+                     lambda: BackUp(self.odom, settings.UNSTICK_STEP, self._wall_behind))]
+        def make():
+            p = self.grid_pose()
+            end = (p.x + settings.UNSTICK_STEP * math.cos(p.theta), p.y + settings.UNSTICK_STEP * math.sin(p.theta))
+            return Straight(self._to_odom((p.x, p.y)), self._to_odom(end), settings.WALK_SPEED)
+        return [(settings.UNSTICK_STEP / settings.WALK_SPEED * 2 + 3.0, make)]
+
+    def _driving_into_a_box_cell(self):
+        """The fence: a drive (not a push) may never enter a cell where a box is or should be.
+
+        The planner never walks through those cells, but a turn that got stuck
+        or a bad AMCL pose can send a drive the wrong way. Once the robot is
+        past a box, the box is between it and the way back, and the run is
+        lost. So the moment a drive enters such a cell, stop and back out.
+        """
+        if not isinstance(self._motion, Straight) or self.state == "PUSH":
+            return False
+        cell = maze.cell_of(*self.grid_pose()[:2])
+        if cell == self._motion_cell or cell not in self._box_cells():
+            return False
+        self._went_wrong(f"was about to drive into cell {cell}, where a box is or should be")
+        return True
 
     def _fail(self, reason):
         self._finish("FAILED", reason)
@@ -544,12 +685,38 @@ class Mission:
         and AMCL won't update again until the robot moves, so the ROS node asks
         AMCL for one more update from the scan of the robot standing still.
         """
+        self._steps += self._turn_steps(grid_heading)
+
+    def _turn_steps(self, grid_heading, tries=0):
+        """The steps of one turn: turn, stand still for AMCL, then check the turn really happened."""
         def make():
             offset = self.odom.theta - self.grid_pose().theta
             return Turn(wrap(grid_heading + offset))
-        self._steps.append((math.pi / settings.TURN_RATE + 5.0, make))
-        self._steps.append((1.0, lambda: Do(lambda: setattr(self, "want_still_scan", True))))
-        self._queue_wait(settings.STILL_SCAN_TIME)
+        return [(math.pi / settings.TURN_RATE + 5.0, make),
+                (1.0, lambda: Do(lambda: setattr(self, "want_still_scan", True))),
+                (settings.STILL_SCAN_TIME + 1.0, lambda: Wait(settings.STILL_SCAN_TIME)),
+                (1.0, lambda: Do(lambda: self._check_turn(grid_heading, tries)))]
+
+    def _check_turn(self, grid_heading, tries):
+        """Did the turn really happen? Ask AMCL, not odometry.
+
+        A turn is done when odometry says so. But if the robot's back scrapes a
+        wall, the wheels keep turning while the robot doesn't, and odometry
+        counts the whole turn anyway. The robot would then drive or push the
+        wrong way. AMCL sees the real heading after the still scan, so check
+        it. If it's off, the robot is too close to a wall to turn: step a few
+        cm away from the nearest wall, along the way it faces now, and turn
+        again. If that keeps failing, the robot is stuck.
+        """
+        off = math.degrees(wrap(grid_heading - self.grid_pose().theta))
+        if abs(off) <= settings.TURN_CHECK_DEG:
+            return
+        if tries < settings.TURN_RETRIES:
+            self._event(f"the turn ended {abs(off):.0f} degrees off (stuck on a wall?); "
+                        f"stepping away from the wall and turning again")
+            self._steps[0:0] = self._step_away_from_wall() + self._turn_steps(grid_heading, tries + 1)
+        else:
+            self._went_wrong(f"the turn ended {abs(off):.0f} degrees off {tries + 1} times")
 
     def _queue_straight(self, start, end, speed):
         """start is a function giving the grid-frame start point when the move begins."""
@@ -559,9 +726,12 @@ class Mission:
         length_guess = 2.0
         self._steps.append((length_guess / speed + 5.0, make))
 
-    def _queue_back_up(self, distance):
-        self._steps.append((distance / settings.BACKUP_SPEED * 2 + 3.0,
-                            lambda: BackUp(self.odom, distance, self._wall_behind)))
+    def _queue_back_up(self, distance, grid_heading=None):
+        """Back up, holding grid_heading if given (otherwise the heading the robot has when it starts)."""
+        def make():
+            heading = None if grid_heading is None else wrap(grid_heading + self.odom.theta - self.grid_pose().theta)
+            return BackUp(self.odom, distance, self._wall_behind, heading)
+        self._steps.append((distance / settings.BACKUP_SPEED * 2 + 3.0, make))
 
     def _wall_behind(self):
         """True if a wall is within WALL_STOP of the robot's back.
@@ -595,6 +765,14 @@ class Mission:
             if e is not None:
                 self.estimates[name] = e
 
+    def _lost_cells(self):
+        """Every cell a missing box should be in (see _finish_check)."""
+        return {cell for name, cells in self._lost_at.items() if name in self._missing() for cell in cells}
+
+    def _box_cells(self):
+        """Cells where a box is (its estimate) or should be (a lost box)."""
+        return {e.cell for e in self.estimates.values()} | self._lost_cells()
+
     def _missing(self):
         return [n for n in self.needed if n not in self.estimates]
 
@@ -602,6 +780,11 @@ class Mission:
         b = self.estimates["block"]
         tx, ty = maze.cell_center(maze.TARGET)
         return math.hypot(b.x - tx, b.y - ty)
+
+    def _target_text(self):
+        error = self._target_error()
+        note = " (over 5 cm by our estimate; check it with the ruler)" if error > settings.DONE_TOLERANCE else ""
+        return f"block is {100 * error:.1f} cm from the target center{note}"
 
     def _event(self, text):
         self.events.append((round(self.time, 1), text))

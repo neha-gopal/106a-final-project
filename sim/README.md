@@ -12,7 +12,7 @@ You need numpy and matplotlib (`pip install -r sim/requirements.txt`). Run these
 python3 sim/run_mission.py L3
 ```
 
-This watches the whole mission solve a layout: finding the boxes, planning, pushing, re-measuring, and topping up. The layouts are `L1` (one push), `L3` (push the obstacle out of the way first), and `L4` (unsolvable). Add `--seed 4` for different noise, or `--no-window` to just print what happened.
+This watches the whole mission solve a layout: finding the boxes, planning, pushing, re-measuring, and topping up. The layouts are `L1` (one push), `L3` (push the obstacle out of the way first), `L4` (unsolvable), and `L5` (push the obstacle out of the corridor, deliver the block, then leave through the top gap). Add `--seed 4` for different noise, or `--no-window` to just print what happened.
 
 ```bash
 python3 sim/evaluate.py

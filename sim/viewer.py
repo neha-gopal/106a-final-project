@@ -23,7 +23,7 @@ class Viewer:
         h = maze.CELL / 2
         top = maze.CELL * maze.SIZE - h
         ax.set_xlim(-h - 0.05, top + 0.05)
-        ax.set_ylim(-h - 0.05, top + 0.05)
+        ax.set_ylim(-h - 0.05, top + maze.CELL + 0.05)  # one cell above the maze, so L5's exit shows
         ax.set_aspect("equal")
         ax.set_title(title, fontsize=10)
         ticks = [maze.CELL * i for i in range(maze.SIZE)]
@@ -39,6 +39,8 @@ class Viewer:
         tx, ty = maze.cell_center(maze.TARGET)
         ax.add_patch(Rectangle((tx - h, ty - h), maze.CELL, maze.CELL, color="#cfe8cf", zorder=0))
         ax.text(tx, ty + 0.15, "target", ha="center", fontsize=7, color="#4a7a4a")
+        ex, ey = maze.cell_center(maze.EXIT)
+        ax.text(ex, ey, "exit (L5)", ha="center", va="center", fontsize=7, color="#888")
         for a, b in maze.WALLS:
             (xa, ya), (xb, yb) = maze.corner_point(a), maze.corner_point(b)
             ax.plot([xa, xb], [ya, yb], color="black", lw=3, solid_capstyle="projecting", zorder=3)

@@ -82,10 +82,17 @@ class BackUp:
     The point-offset law is unstable driving backward, so it is not used here.
     The camera faces forward, so backing up is the one move the robot makes
     blind. wall_behind() asks the LiDAR, and the back-up ends early if it says yes.
+
+    heading (odom frame) is the heading to hold; it defaults to the one at the
+    start. After a push, the mission passes the corridor's own direction: a
+    push can end a few degrees off it, and backing up that crooked in a narrow
+    corridor drifts toward a side wall, which then counts as "behind" and
+    stops the back-up before the camera is far enough back to see the box.
     """
 
-    def __init__(self, start, distance, wall_behind=lambda: False):
+    def __init__(self, start, distance, wall_behind=lambda: False, heading=None):
         self.start, self.distance, self.wall_behind = start, distance, wall_behind
+        self.heading = start.theta if heading is None else heading
         self.done = distance <= 0
 
     def step(self, pose, dt):
@@ -93,7 +100,7 @@ class BackUp:
         if self.done or travelled >= self.distance or self.wall_behind():
             self.done = True
             return 0.0, 0.0
-        w = settings.K_TURN * wrap(self.start.theta - pose.theta)
+        w = settings.K_TURN * wrap(self.heading - pose.theta)
         return -settings.BACKUP_SPEED, max(-settings.MAX_TURN_RATE, min(settings.MAX_TURN_RATE, w))
 
 

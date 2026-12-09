@@ -8,7 +8,7 @@
 
 A run passes like on the real robot: the block's true center ends within 5 cm
 of the target's (the ruler check), or for L4 the robot says unsolvable
-without pushing. The simulator's numbers are guesses, so treat this as a check
+without pushing. L5 must also end with the robot really at the exit. The simulator's numbers are guesses, so treat this as a check
 that the code works, not as our real success rate.
 """
 import argparse
@@ -21,7 +21,7 @@ from maze_pusher import maze, planner
 from maze_pusher.sim import world
 from maze_pusher.sim.runner import run
 
-ROWS = [("L1", "9/10"), ("L3", "7/10"), ("L4", "10/10")]
+ROWS = [("L1", "9/10"), ("L3", "7/10"), ("L4", "10/10"), ("L5", "-")]  # the plan sets no bar for L5
 
 # The simulator's guesses about the real world that --noise scales: wheel slip,
 # odometry error, AMCL error, tag jitter, and how much a pushed box twists.
@@ -44,6 +44,8 @@ def run_row(layout, seed):
         passed = mission.result == "UNSOLVABLE" and mission.pushes == 0
     else:
         passed = mission.result == "DONE" and error <= 0.05
+    if maze.LAYOUTS[layout].get("leave"):
+        passed = passed and maze.cell_of(sim.robot.x, sim.robot.y) == maze.EXIT
     return passed, error, mission
 
 

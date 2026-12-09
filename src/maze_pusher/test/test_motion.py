@@ -51,6 +51,18 @@ def test_back_up_keeps_its_heading():
     assert abs(sim.robot.x - (x - 0.3)) < 0.02
 
 
+def test_back_up_squares_up_with_the_corridor():
+    # A push ended 6 degrees off the grid. Backing up holding that crooked heading
+    # would drift toward a side wall; given the corridor's heading, it squares up.
+    sim = MazeSim("empty", seed=0)
+    x, y = maze.cell_center((2, 2))  # open to the west
+    sim.place_robot(x, y, math.radians(6))
+    start = sim.odom()  # odometry starts at 0, so the corridor's heading is -6 degrees in odom
+    assert run(sim, BackUp(Pose(start.x, start.y, start.theta), 0.3, heading=math.radians(-6)))
+    assert abs(math.degrees(sim.robot.theta)) < 2
+    assert abs(sim.robot.y - y) < 0.01
+
+
 def test_back_up_stops_before_a_wall_the_lidar_sees():
     sim = MazeSim("empty", seed=0)
     x, y = maze.cell_center(maze.START)  # the start cell has a wall to the west

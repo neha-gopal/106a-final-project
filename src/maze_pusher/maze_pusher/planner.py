@@ -5,6 +5,11 @@ north, east, south, or west. If the next cell is free it walks there. If the
 next cell holds a box, the move is a push: allowed only when the cell beyond
 the box is free with no wall in between. Then the box moves one cell and the
 robot takes its place. This is the box-pushing rule from the game Sokoban.
+
+In L5 the robot must also leave the maze at the end, so the goal becomes
+"block on the target and robot on the exit". The exit is outside the grid,
+through the gap in the top wall: the robot may walk out there, but no box
+can ever be pushed out.
 """
 import heapq
 from collections import deque
@@ -23,12 +28,16 @@ class Move:
     box: str = ""      # for a push: "block" or "obstacle"
 
 
-def plan(robot, block, obstacle=None, target=maze.TARGET):
-    """Cheapest list of Moves that gets the block onto target, or None if no plan exists."""
+def plan(robot, block, obstacle=None, target=maze.TARGET, exit=None):
+    """Cheapest list of Moves that gets the block onto target, or None if no plan exists.
+
+    With exit given, the robot must also end on that cell (it walks out of the maze).
+    """
     start = (robot, block, obstacle)
 
     def estimate(state):
-        # The block needs at least this many pushes, so this never overestimates.
+        # The block needs at least this many pushes, so this never overestimates
+        # (walking out to the exit only adds cost).
         (bc, br), (tc, tr) = state[1], target
         return PUSH_COST * (abs(bc - tc) + abs(br - tr))
 
@@ -38,11 +47,11 @@ def plan(robot, block, obstacle=None, target=maze.TARGET):
     tie = 0
     while frontier:
         _, cost, _, state = heapq.heappop(frontier)
-        if state[1] == target:
+        if state[1] == target and (exit is None or state[0] == exit):
             return _path(came_from, state)
         if cost > cost_so_far[state]:
             continue
-        for move, nxt, step_cost in _moves(state):
+        for move, nxt, step_cost in _moves(state, exit):
             new_cost = cost + step_cost
             if new_cost < cost_so_far.get(nxt, float("inf")):
                 cost_so_far[nxt] = new_cost
@@ -52,12 +61,12 @@ def plan(robot, block, obstacle=None, target=maze.TARGET):
     return None
 
 
-def _moves(state):
+def _moves(state, exit=None):
     robot, block, obstacle = state
     for direction in maze.DIRECTIONS:
-        if maze.blocked(robot, direction):
-            continue
         nxt = maze.neighbor(robot, direction)
+        if maze.blocked(robot, direction) and nxt != exit:  # the robot (never a box) may walk out the exit
+            continue
         if nxt in (block, obstacle):
             box = "block" if nxt == block else "obstacle"
             other = obstacle if box == "block" else block
