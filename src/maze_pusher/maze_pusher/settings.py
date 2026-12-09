@@ -38,8 +38,11 @@ BACKUP_SPEED = 0.08       # m/s backing up after a push
 OFFSET_L = 0.10           # point-offset distance l (Lab 8)
 K_POINT = 1.5             # point-offset gain k, 1/s
 K_TURN = 2.0              # heading gain, 1/s
-MAX_TURN_RATE = 1.0       # rad/s
+MAX_TURN_RATE = 1.0       # rad/s; the most a drive or back-up may steer
+TURN_RATE = 0.4           # rad/s, the top speed of a turn in place. The LiDAR sweeps 5 times a second, so at 1.0 the robot
+                          # turned 11 degrees during one sweep and AMCL matched a smeared scan; at 0.4 it is under 5 degrees
 MIN_TURN_RATE = 0.15      # rad/s; slower than this the real wheels may not move
+STILL_SCAN_TIME = 0.5     # s the robot stands still after each turn while AMCL updates from a still scan
 MIN_DRIVE_SPEED = 0.012   # m/s; the TurtleBot rounds speeds down to 0.01 m/s steps, so slower is 0
 TURN_TOLERANCE_DEG = 1.5
 MAX_PUSH_TILT_DEG = 5     # a push steers an off-center box back, tilting at most this far from the grid

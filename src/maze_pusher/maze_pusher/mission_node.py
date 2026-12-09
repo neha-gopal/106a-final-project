@@ -9,6 +9,7 @@ Reads   TF odom -> base_link (wheel odometry), TF map -> odom (AMCL's or SLAM's
         poses in the camera frame), /scan (the LiDAR, to stop a back-up before
         a wall), /amcl_pose (only with AMCL, to confirm it took our start pose)
 Sends   /cmd_vel, /initialpose (only with AMCL, seeds it at the start cell),
+        /request_nomotion_update (only with AMCL, after each turn: update from a still scan),
         /maze_pusher/markers (maze, box estimates, and plan for RViz)
 Saves   one CSV per run in log_dir (default ~/maze_pusher_logs)
 
@@ -46,6 +47,7 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from ros2_aruco_interfaces.msg import ArucoMarkers
 from sensor_msgs.msg import LaserScan
+from std_srvs.srv import Empty
 from tf2_ros import Buffer, TransformException, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
 
@@ -84,6 +86,8 @@ class MissionNode(Node):
         self.create_subscription(ArucoMarkers, "/aruco_markers", self.on_markers, 10)
         self.create_subscription(PoseWithCovarianceStamped, "/amcl_pose", self.on_amcl_pose, 10)
         self.create_subscription(LaserScan, "/scan", self.on_scan, qos_profile_sensor_data)
+        self.still_scan = self.create_client(Empty, "/request_nomotion_update")
+        self.warned_still_scan = False
 
         self.t0 = self.get_clock().now()
         self.pending = []           # (arrival time, marker message) waiting for their TF
@@ -276,6 +280,9 @@ class MissionNode(Node):
         cmd = Twist()
         cmd.linear.x, cmd.angular.z = float(v), float(w)
         self.cmd_pub.publish(cmd)
+        if self.mission.want_still_scan:
+            self.mission.want_still_scan = False
+            self.ask_still_scan()
         for when, text in self.mission.events[self.events_shown:]:
             self.get_logger().info(f"[{when:6.1f} s] {text}")
         self.events_shown = len(self.mission.events)
@@ -283,6 +290,22 @@ class MissionNode(Node):
             self.finished = True
             self.cmd_pub.publish(Twist())
             self.save_log()
+
+    def ask_still_scan(self):
+        """After a turn, ask AMCL for one update from the scan of the robot standing still.
+
+        AMCL only updates after the robot drives 2 cm or turns 1 degree, so
+        without this its newest pose comes from the end of the turn, when the
+        scan was smeared. The simulator has no such service, so it's skipped there.
+        """
+        if self.slam:
+            return
+        if self.still_scan.service_is_ready():
+            self.still_scan.call_async(Empty.Request())
+        elif not self.warned_still_scan:
+            self.warned_still_scan = True
+            self.get_logger().warning("no /request_nomotion_update service: fine in the simulator, "
+                                      "but on the robot it means AMCL isn't up")
 
     def measure(self, t, detections, map_pose):
         """Session 1 helper: print the robot's position and each box's estimate every 2 seconds."""

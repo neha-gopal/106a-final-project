@@ -13,7 +13,7 @@ MAX_V = 0.22
 
 
 class Turn:
-    """Turn in place to a heading: w = k_theta * wrap(heading - theta)."""
+    """Turn in place to a heading: w = k_theta * wrap(heading - theta), at most TURN_RATE."""
 
     def __init__(self, heading):
         self.heading = heading
@@ -29,7 +29,7 @@ class Turn:
             return 0.0, 0.0
         self._settled = 0
         w = settings.K_TURN * error
-        w = math.copysign(min(max(abs(w), settings.MIN_TURN_RATE), settings.MAX_TURN_RATE), w)
+        w = math.copysign(min(max(abs(w), settings.MIN_TURN_RATE), settings.TURN_RATE), w)
         return 0.0, w
 
 
