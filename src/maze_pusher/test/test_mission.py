@@ -238,3 +238,34 @@ def test_search_avoids_the_cell_a_lost_box_was_pushed_into():
     assert mission.state == "FIND_BOXES", mission.events[-1]
     mission._next_lookout()
     assert maze.TARGET not in mission._safe
+
+
+def test_looks_again_before_a_push_after_walking():
+    # The block's estimate is 3 cm off to the side, as if AMCL drifted on the
+    # walk over. At the push spot the robot looks again and pushes along a line
+    # through where it sees the block now. If the look doesn't find the block
+    # in the planned cell, it keeps the old estimate. Either way it pushes
+    # without turning again: here the robot can't move, so a second turn would
+    # never finish.
+    from maze_pusher.planner import Move
+    bx, by = maze.cell_center((1, 1))
+    here = maze.grid_to_map(Pose(*maze.cell_center((1, 2)), -math.pi / 2))  # the push spot, facing south
+    old = (bx - 0.01, by)
+    cases = [((bx + 0.02, by), (bx + 0.02, by), "3.0 cm from where we thought"),  # seen: use the new spot
+             (None, old, "pushing on the old estimate"),                          # not seen
+             ((bx + 0.02, by - maze.CELL), old, "pushing on the old estimate")]   # seen in another cell
+    for spot, expected, note in cases:
+        mission = Mission()
+        mission._detections = seen("block", *old)
+        mission._update_estimates(0.0)
+        mission.state, mission.robot_cell = "DRIVE_TO_PUSH", (1, 2)
+        mission._queue_look_then_push(Move("push", "S", "block"))
+        t = 10.0
+        while mission.state != "PUSH" and t < 15.0:
+            sightings = [d._replace(stamp=t) for d in seen("block", *spot)] if spot else []
+            mission.update(t, Pose(0.0, 0.0, 0.0), here, sightings)
+            t += 0.05
+        assert mission.state == "PUSH", mission.events[-1]
+        block = mission.estimates["block"]
+        assert (block.x, block.y) == pytest.approx(expected, abs=1e-6)
+        assert any(note in text for _, text in mission.events)

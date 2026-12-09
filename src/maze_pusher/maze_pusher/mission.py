@@ -50,6 +50,7 @@ class Mission:
         self.plan_start = maze.START
         self.pushes = 0
         self.corrections = 0        # top-ups plus replans after a surprise (plan Section 7)
+        self.want_still_scan = False  # set after each turn; the ROS node then asks AMCL to update from a still scan
         self.log = []               # one row per push, for results/
         self.events = []            # (time, text), for the terminal and the viewer
         self.time = 0.0
@@ -72,6 +73,7 @@ class Mission:
         self._lost_at = {}          # box name -> the cell it was pushed into just before it went missing
         self._last_push_dir = None
         self._check_since = 0.0
+        self._look_since = 0.0      # when the look before a push began
         self._extra_backups = 0
         self._search_since = 0.0
         self.rear_gap = math.inf      # m from the robot's back to the nearest wall behind it (LiDAR)
@@ -291,10 +293,12 @@ class Mission:
         push = self.plan[len(walks)]
         self.state = "DRIVE_TO_PUSH"
         same_line = not walks and push.direction == self._last_push_dir
-        if not same_line:
+        if same_line:
+            self._queue_push(push)  # the check just measured the box from right here
+        else:
             self._queue_go_to_cell_center()
             self._queue_walk(walks)
-        self._queue_push(push)
+            self._queue_look_then_push(push)
 
     def _queue_go_to_cell_center(self):
         """Drive to the center of the robot's planner cell (it may have backed up behind it)."""
@@ -321,13 +325,44 @@ class Mission:
             self._queue_straight(lambda: (self.grid_pose().x, self.grid_pose().y), end, settings.WALK_SPEED)
         self._steps.append((1.0, lambda c=cell: Do(lambda: setattr(self, "robot_cell", c))))
 
-    def _queue_push(self, move, topup=False):
+    def _queue_look_then_push(self, move):
+        """Face down the push, stand still, measure the box again, then push.
+
+        The box's estimate may be from before the walk over, and AMCL can drift
+        a few cm in the turns on the way. Measured from the push spot, the box
+        and the robot share one AMCL pose, so its error cancels out of the push
+        line. Facing straight down the push also means a wrong camera distance
+        only moves the box along the push, not sideways, and where the push
+        stops doesn't depend on that. The robot doesn't turn again before
+        pushing: every turn ends with an AMCL still-scan update, which would
+        land between the look and the push. The point-offset law takes care of
+        the line's small lean instead.
+        """
+        self._queue_turn(maze.HEADINGS[move.direction])
+        self._steps.append((1.0, lambda: Do(lambda: setattr(self, "_look_since", self.time))))
+        self._queue_wait(settings.LOOK_TIME)
+        self._steps.append((1.0, lambda: Do(lambda: self._push_after_look(move))))
+
+    def _push_after_look(self, move):
+        """Use the new look if it found the box in the planned cell; otherwise keep the old estimate."""
+        old = self.estimates[move.box]
+        fresh = box_estimator.estimate(self._detections, TAGS[move.box], self._look_since, settings.MIN_DETECTIONS)
+        if fresh is not None and fresh.cell == old.cell:
+            moved = 100 * math.hypot(fresh.x - old.x, fresh.y - old.y)
+            self._event(f"looked again: the {move.box} was {moved:.1f} cm from where we thought")
+            self.estimates[move.box] = fresh
+        else:
+            self._event(f"looked again but didn't see the {move.box} in {old.cell}; pushing on the old estimate")
+        self._queue_push(move, turn=False)
+
+    def _queue_push(self, move, topup=False, turn=True):
         """Push one box one cell, along a line through its measured center.
 
         The line aims at the next cell's center, so a box sitting off to one
         side gets steered back, but it tilts at most MAX_PUSH_TILT_DEG from the
         grid. A small 2 inch box hit at a steep angle spins away, and a few cm
-        of camera error would otherwise tilt the whole push.
+        of camera error would otherwise tilt the whole push. A top-up, or a
+        push right after a look (turn=False), starts without turning.
         """
         box = self.estimates[move.box]
         from_cell = box.cell if not topup else self._push["from"]
@@ -362,7 +397,7 @@ class Mission:
             kind = "top-up" if topup else f"push {self.pushes}"
             self._event(f"{kind}: {move.box} {move.direction} from {from_cell} to {to_cell}")
 
-        if not topup:
+        if turn and not topup:
             self._queue_turn(heading)
         self._steps.append((1.0, lambda: Do(begin)))
         self._queue_straight(line_start, end, settings.PUSH_SPEED)
@@ -502,10 +537,19 @@ class Mission:
         return p.x, p.y
 
     def _queue_turn(self, grid_heading):
+        """Turn in place, then stand still while AMCL updates from a still scan.
+
+        Every drive and push starts right after a turn and takes its goal from
+        AMCL's pose at that moment. The scans taken while turning are smeared,
+        and AMCL won't update again until the robot moves, so the ROS node asks
+        AMCL for one more update from the scan of the robot standing still.
+        """
         def make():
             offset = self.odom.theta - self.grid_pose().theta
             return Turn(wrap(grid_heading + offset))
-        self._steps.append((10.0, make))
+        self._steps.append((math.pi / settings.TURN_RATE + 5.0, make))
+        self._steps.append((1.0, lambda: Do(lambda: setattr(self, "want_still_scan", True))))
+        self._queue_wait(settings.STILL_SCAN_TIME)
 
     def _queue_straight(self, start, end, speed):
         """start is a function giving the grid-frame start point when the move begins."""
