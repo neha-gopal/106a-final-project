@@ -1,4 +1,4 @@
-"""Lets the scripts in sim/ import our robot code from src/maze_pusher without building ROS."""
+"""Lets scripts in sim/ import maze_pusher without a colcon build."""
 import pathlib
 import sys
 

@@ -1,4 +1,4 @@
-"""Whole runs of our mission in the simulator: the plan's test table (Section 9)."""
+"""Mission tests: full runs in the simulator, plus edge cases in the mission logic."""
 import math
 
 import pytest
@@ -29,8 +29,7 @@ def test_L3_moves_the_obstacle_first():
 
 
 def test_L5_clears_the_way_delivers_and_leaves():
-    # The obstacle at (2, 2) hides the block, so the robot pushes it north out of
-    # the way, then finds and delivers the block, then walks out to the exit.
+    # the obstacle at (2, 2) hides the block until it is pushed north
     sim, mission = check_done("L5", pushes=2)
     assert any("out of the way" in text for _, text in mission.events)
     assert "left the maze" in mission.events[-1][1]
@@ -38,9 +37,7 @@ def test_L5_clears_the_way_delivers_and_leaves():
 
 
 def test_L5_with_more_noise_really_leaves(monkeypatch):
-    # At 1.25x the guessed noise, this run used to get its back stuck on a wall while
-    # turning to leave, wander into the target cell next to the block, and still say
-    # "left the maze". Now it must really end at the exit.
+    # with 1.25x noise, seed 127 used to say "left the maze" without reaching the exit
     from maze_pusher.sim import world
     for name in ("PUSH_SLIP", "ODOM_SCALE_STD", "AMCL_XY_STD", "AMCL_THETA_STD", "TAG_XY_STD", "TAG_YAW_STD",
                  "ROTATION_NOISE"):
@@ -52,7 +49,6 @@ def test_L5_with_more_noise_really_leaves(monkeypatch):
 
 
 def test_L5_walks_out_after_the_block_is_on_target():
-    # In L5 a block on the target isn't the end: the robot plans the walk out.
     mission = Mission(expect_obstacle=True, leave=True)
     mission.estimates["block"] = BoxEstimate(*maze.cell_center(maze.TARGET), 0.0, maze.TARGET, 10)
     mission.estimates["obstacle"] = BoxEstimate(*maze.cell_center((2, 3)), 0.0, (2, 3), 10)
@@ -66,9 +62,7 @@ def test_L5_walks_out_after_the_block_is_on_target():
 
 @pytest.mark.parametrize("gap", [0.25, 0.03])
 def test_mission_back_up_stops_at_a_wall(gap):
-    # The mission's own back-up (as after a push or a timeout) stops for a wall
-    # behind: seen by the LiDAR from 25 cm, or from the maze layout at 3 cm,
-    # where the LiDAR can't see it.
+    # at 25 cm the LiDAR sees the wall; at 3 cm it's too close, so the maze layout has to catch it
     from maze_pusher import settings
     from maze_pusher.motion import rear_gap
     from maze_pusher.sim import runner
@@ -99,8 +93,7 @@ def test_L4_says_unsolvable_without_pushing():
 
 
 def test_block_already_in_target_but_off_center_finishes():
-    # A block in the target cell but 7 cm off center: no push can help, so the
-    # mission must finish (and say to check with the ruler), not crash.
+    # 7 cm off center but already in the target cell, so there is nothing to push
     from maze_pusher.box_estimator import BoxEstimate
     from maze_pusher.mission import Mission
     mission = Mission()
@@ -112,9 +105,7 @@ def test_block_already_in_target_but_off_center_finishes():
 
 
 def test_never_shoves_a_box_it_cannot_see():
-    # Along the middle row the obstacle at (1, 2) hides the block at (0, 2), and
-    # no other cell the robot can reach sees past it. The robot must never walk
-    # blind into an unseen cell, so it gives up without touching either box.
+    # the obstacle at (1, 2) hides the block at (0, 2) from every cell the robot can reach
     maze.LAYOUTS["hidden"] = {"block": (0, 2), "obstacle": (1, 2)}
     try:
         sim, mission = run("hidden", seed=4)
@@ -128,8 +119,7 @@ def test_never_shoves_a_box_it_cannot_see():
 
 
 def test_off_center_block_is_steered_back():
-    # A block 5 cm off its tape cross: the push aims back toward the target
-    # center (tilted at most MAX_PUSH_TILT_DEG), so it still passes the ruler check.
+    # block starts 5 cm east of its cell center
     import math
     from maze_pusher.motion import rear_gap
     from maze_pusher.sim import runner
@@ -149,8 +139,7 @@ def test_off_center_block_is_steered_back():
 
 
 def test_never_walks_into_a_cell_where_a_tag_was_seen():
-    # A block at the edge of the picture reads only now and then: 4 sightings,
-    # too few for an estimate. Its cell must still not count as safe to walk into.
+    # only 4 sightings, too few for an estimate
     import math
     from maze_pusher import settings
     from maze_pusher.box_estimator import TagDetection
@@ -173,7 +162,7 @@ def test_never_walks_into_a_cell_where_a_tag_was_seen():
 
 
 def seen(name, x, y, psi_deg=0.0):
-    """Enough tag readings to measure one box at grid point (x, y), turned psi_deg."""
+    """MIN_DETECTIONS tag readings of a box at grid (x, y), turned psi_deg."""
     theta = math.radians(psi_deg) - math.pi / 2  # one of its tags
     half = settings.BOX_SIZE / 2
     tag = maze.grid_to_map(Pose(x + half * math.cos(theta), y + half * math.sin(theta), theta))
@@ -181,7 +170,7 @@ def seen(name, x, y, psi_deg=0.0):
 
 
 def check(mission, box, direction, start, end, x, y, psi_deg=0.0):
-    """Finish the check after pushing a box from cell start toward end. It is measured at grid (x, y)."""
+    """Run the after-push check for a push from start to end, with the box seen at grid (x, y)."""
     mission.state, mission.robot_cell = "CHECK", start
     mission._push = {"box": box, "dir": direction, "from": start, "to": end, "topup": False,
                      "line": maze.DIRECTIONS[direction]}
@@ -190,9 +179,7 @@ def check(mission, box, direction, start, end, x, y, psi_deg=0.0):
 
 
 def test_turned_obstacle_then_turned_block_in_target_is_done():
-    # L3: the obstacle ends up turned 20 degrees, and then so does the block, but
-    # the block is on the target. The "come back square" rule is only for the
-    # block's own next push, and a block on the target is done however it sits.
+    # L3 where both boxes end up turned 20 deg. A turned block on the target still counts.
     mission = Mission(expect_obstacle=True)
     mission.estimates["block"] = BoxEstimate(*maze.cell_center((1, 1)), 0.0, (1, 1), 10)
     mission.estimates["obstacle"] = BoxEstimate(*maze.cell_center((1, 2)), 0.0, (1, 2), 10)
@@ -203,9 +190,7 @@ def test_turned_obstacle_then_turned_block_in_target_is_done():
 
 
 def test_block_that_stays_turned_stops_the_run():
-    # A push leaves the block turned 20 degrees and short, still in its old cell.
-    # The top-up should square it against the robot's flat front. If the block
-    # is still turned after that, something is wrong, so the run stops.
+    # a short push leaves the block turned 20 deg; the top-up should square it up
     mission = Mission()
     x, y = maze.cell_center((1, 1))
     check(mission, "block", "S", (1, 1), maze.TARGET, x, y - 0.12, psi_deg=20)
@@ -216,8 +201,7 @@ def test_block_that_stays_turned_stops_the_run():
 
 
 def test_short_push_gets_a_top_up():
-    # The block moved only 15 cm, so it is still in its old cell. That is a short
-    # push, not a surprise: top it up toward the same cell center.
+    # moved only 15 cm, so it's still in its old cell
     mission = Mission()
     x, y = maze.cell_center((1, 1))
     check(mission, "block", "S", (1, 1), maze.TARGET, x, y - 0.15)
@@ -229,7 +213,6 @@ def test_short_push_gets_a_top_up():
 
 
 def test_gives_up_when_moves_keep_taking_too_long():
-    # A robot that is really stuck would otherwise back up and retry forever.
     mission = Mission()
     mission.map_pose = maze.grid_to_map(Pose(*maze.cell_center(maze.START), 0.0))
     mission.state, mission._last_push_dir = "DRIVE_TO_PUSH", "S"
@@ -243,9 +226,7 @@ def test_gives_up_when_moves_keep_taking_too_long():
 
 
 def test_search_remembers_a_glimpse_from_earlier_in_the_round():
-    # The same glimpse as in the test above, but 20 seconds ago, from an earlier
-    # lookout. A search keeps every sighting since its round began, so the cell
-    # stays unsafe.
+    # same 4 sightings as test_never_walks_into_a_cell_where_a_tag_was_seen, but 20 s old
     mission = Mission()
     mission.state = "FIND_BOXES"
     mission.robot_cell = (3, 0)
@@ -262,27 +243,23 @@ def test_search_remembers_a_glimpse_from_earlier_in_the_round():
 
 
 def test_search_avoids_the_cell_a_lost_box_was_pushed_into():
-    # The block was pushed toward the target and then never seen again. It is
-    # most likely in that cell, just unseen, so the new search must not count
-    # that cell as safe to walk into.
+    # block was pushed toward the target and never seen again
     mission = Mission()
     x, y = maze.cell_center((1, 1))
     mission.map_pose = maze.grid_to_map(Pose(x, y + 0.05, -math.pi / 2))
     mission.state, mission.robot_cell = "CHECK", (1, 1)
     mission._push = {"box": "block", "dir": "S", "from": (1, 1), "to": maze.TARGET, "topup": False, "line": (0, -1)}
-    mission._extra_backups = 3  # it backed up twice and looked again facing the target, and still can't see it
+    mission._extra_backups = 3  # backed up twice, then looked again facing the target
     mission._finish_check()
     assert mission.state == "FIND_BOXES", mission.events[-1]
     mission._next_lookout()
     assert maze.TARGET not in mission._safe
-    # A short push may have left it in the cell it was pushed from: the robot must not go back past it either.
+    # a short push could also have left it in the cell it started in
     assert mission._lost_cells() == {(1, 1), maze.TARGET}
 
 
 def test_never_searches_from_inside_the_cell_the_box_went_into():
-    # The back-ups were cut short and the robot is still in the target cell, with the
-    # block right in front of it, too close to see. Turning or walking from here would
-    # shove the block or go past it, so the run stops instead.
+    # back-ups were cut short, so the robot is still in the target cell with the block too close to see
     mission = Mission()
     x, y = maze.cell_center(maze.TARGET)
     mission.map_pose = maze.grid_to_map(Pose(x, y + 0.10, -math.pi / 2))
@@ -305,9 +282,7 @@ def test_looks_again_facing_the_box_before_calling_it_lost():
 
 
 def test_a_turn_that_did_not_happen_is_redone_then_given_up():
-    # Odometry says the turn to north is done, but AMCL says the robot still faces east:
-    # its back was stuck on a wall. It steps away from the wall and turns again; if the
-    # turn still doesn't happen, it backs up and replans instead of driving the wrong way.
+    # odom says the turn to north finished, but AMCL still has the robot facing east
     mission = Mission()
     mission.map_pose = maze.grid_to_map(Pose(*maze.cell_center((1, 2)), 0.0))
     mission._check_turn(math.pi / 2, tries=0)
@@ -323,8 +298,7 @@ def test_a_turn_that_did_not_happen_is_redone_then_given_up():
 
 
 def test_fence_stops_a_drive_into_the_blocks_cell():
-    # A drive that started in (1, 1) and has just entered the target cell, where the block is:
-    # stop and back out, never go past the block.
+    # drive started in (1, 1) and just crossed into the target cell, where the block is
     from maze_pusher.motion import Straight
     mission = Mission(expect_obstacle=True, leave=True)
     mission.estimates["block"] = BoxEstimate(*maze.cell_center(maze.TARGET), 0.0, maze.TARGET, 10)
@@ -351,12 +325,8 @@ def test_only_done_when_amcl_says_the_robot_is_out():
 
 
 def test_looks_again_before_a_push_after_walking():
-    # The block's estimate is 3 cm off to the side, as if AMCL drifted on the
-    # walk over. At the push spot the robot looks again and pushes along a line
-    # through where it sees the block now. If the look doesn't find the block
-    # in the planned cell, it keeps the old estimate. Either way it pushes
-    # without turning again: here the robot can't move, so a second turn would
-    # never finish.
+    # old estimate is 3 cm from where the block is seen now. The pose never changes here,
+    # so if the robot tried to turn again the push would never start.
     from maze_pusher.planner import Move
     bx, by = maze.cell_center((1, 1))
     here = maze.grid_to_map(Pose(*maze.cell_center((1, 2)), -math.pi / 2))  # the push spot, facing south

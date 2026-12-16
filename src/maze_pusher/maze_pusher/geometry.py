@@ -1,31 +1,31 @@
-"""Small 2D geometry helpers shared by the robot code and the simulator."""
+"""2D geometry helpers used by the robot code and the simulator."""
 import math
 from collections import namedtuple
 
 import numpy as np
 
-Pose = namedtuple("Pose", "x y theta")  # a position and heading on the floor
+Pose = namedtuple("Pose", "x y theta")  # m, m, rad
 
 
 def wrap(angle):
-    """Map an angle into [-pi, pi). Use this for every angle error."""
+    """Wrap an angle to [-pi, pi)."""
     return (angle + math.pi) % (2 * math.pi) - math.pi
 
 
 def compose(a, b):
-    """Pose b given relative to pose a, expressed in a's parent frame (a then b)."""
+    """Pose b (given relative to a) expressed in a's parent frame."""
     c, s = math.cos(a.theta), math.sin(a.theta)
     return Pose(a.x + c * b.x - s * b.y, a.y + s * b.x + c * b.y, wrap(a.theta + b.theta))
 
 
 def invert(a):
-    """The pose that undoes a: compose(a, invert(a)) is (0, 0, 0)."""
+    """Inverse pose, so compose(a, invert(a)) is (0, 0, 0)."""
     c, s = math.cos(a.theta), math.sin(a.theta)
     return Pose(-c * a.x - s * a.y, s * a.x - c * a.y, wrap(-a.theta))
 
 
 def wrap90(angle):
-    """Map an angle into [-pi/4, pi/4). A square box looks the same every 90 degrees."""
+    """Wrap an angle to [-pi/4, pi/4), for square boxes."""
     return (angle + math.pi / 4) % (math.pi / 2) - math.pi / 4
 
 
@@ -35,7 +35,7 @@ def rectangle(xmin, xmax, ymin, ymax):
 
 
 def transform(points, x, y, theta):
-    """Move points from a body frame into the map frame."""
+    """Move points from a body frame at (x, y, theta) into the map frame."""
     c, s = math.cos(theta), math.sin(theta)
     return points @ np.array([[c, s], [-s, c]]) + np.array([x, y])
 
@@ -53,14 +53,13 @@ def _edge_normals(poly):
 def overlap(a, b):
     """Separating axis test for two convex polygons.
 
-    Returns None if they don't touch. Otherwise returns the shortest vector
-    that pushes b out of a.
+    Returns None if they don't touch, else the shortest vector that pushes b out of a.
     """
     best = None
     for axis in np.vstack([_edge_normals(a), _edge_normals(b)]):
         pa, pb = a @ axis, b @ axis
-        forward = pa.max() - pb.min()   # push b along +axis by this much
-        backward = pb.max() - pa.min()  # or along -axis by this much
+        forward = pa.max() - pb.min()   # push b along +axis
+        backward = pb.max() - pa.min()  # or along -axis
         if forward <= 0 or backward <= 0:
             return None
         move = axis * forward if forward < backward else -axis * backward
@@ -89,5 +88,5 @@ def segments_cross(p1, p2, q1, q2):
 
 
 def segment_hits_polygon(p, q, poly):
-    """True if the straight line from p to q crosses an edge of poly."""
+    """True if segment pq crosses an edge of poly."""
     return any(segments_cross(p, q, poly[i], poly[(i + 1) % len(poly)]) for i in range(len(poly)))

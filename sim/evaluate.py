@@ -1,15 +1,14 @@
-"""Run every test from the plan's table many times in the simulator and print the results.
+"""Run each test layout many times in the simulator and print pass rates.
 
-    python3 sim/evaluate.py              # 10 runs per row, like the plan asks of the robot
-    python3 sim/evaluate.py --runs 30 --csv results/sim_evaluation.csv
-    python3 sim/evaluate.py --noise 2        # everything twice as noisy and slippery
-    python3 sim/evaluate.py --sweep          # pass rates as the noise grows: where does it break?
-    python3 sim/evaluate.py --placements     # every way to place the boxes in the left half
+    python3 sim/evaluate.py                  # 10 runs per layout
+    python3 sim/evaluate.py --runs 30 --csv runs.csv
+    python3 sim/evaluate.py --noise 2        # double all noise
+    python3 sim/evaluate.py --sweep          # pass rate vs. noise
+    python3 sim/evaluate.py --placements     # every box placement in the left half
 
-A run passes like on the real robot: the block's true center ends within 5 cm
-of the target's (the ruler check), or for L4 the robot says unsolvable
-without pushing. L5 must also end with the robot really at the exit. The simulator's numbers are guesses, so treat this as a check
-that the code works, not as our real success rate.
+Pass: block within 5 cm of the target center (L4: UNSOLVABLE with no pushes,
+L5: also ends at the exit). The sim noise numbers are guesses, so these pass rates
+aren't the real robot's success rate.
 """
 import argparse
 import csv
@@ -21,10 +20,9 @@ from maze_pusher import maze, planner
 from maze_pusher.sim import world
 from maze_pusher.sim.runner import run
 
-ROWS = [("L1", "9/10"), ("L3", "7/10"), ("L4", "10/10"), ("L5", "-")]  # the plan sets no bar for L5
+ROWS = [("L1", "9/10"), ("L3", "7/10"), ("L4", "10/10"), ("L5", "-")]  # (layout, pass rate we aimed for in our proposal)
 
-# The simulator's guesses about the real world that --noise scales: wheel slip,
-# odometry error, AMCL error, tag jitter, and how much a pushed box twists.
+# world.py constants that --noise scales
 NOISE_NAMES = ["PUSH_SLIP", "ODOM_SCALE_STD", "AMCL_XY_STD", "AMCL_THETA_STD",
                "TAG_XY_STD", "TAG_YAW_STD", "ROTATION_NOISE"]
 BASE = {name: getattr(world, name) for name in NOISE_NAMES}
@@ -37,7 +35,7 @@ def set_noise(factor):
 
 
 def run_row(layout, seed):
-    """One run, judged like the real robot. Returns (passed, true error, mission)."""
+    """Returns (passed, true block error, mission)."""
     sim, mission = run(layout, seed=seed)
     error = sim.block_error()
     if layout == "L4":
@@ -63,10 +61,10 @@ def sweep(runs):
 
 
 def placements():
-    """Every way to put the block, alone or with the obstacle, in the left half of the maze.
+    """Try every block (and block + obstacle) placement in the left half.
 
-    Correct means: deliver the block (ruler check), or say UNSOLVABLE without
-    pushing when the planner, knowing the true cells, finds no plan.
+    Correct = block delivered, or UNSOLVABLE with no pushes when the planner
+    finds no plan from the true cells.
     """
     cells = [(c, r) for r in range(maze.SIZE) for c in range(2)]
     cases = [(block, None) for block in cells] + list(itertools.permutations(cells, 2))
@@ -119,7 +117,7 @@ def main():
                       statistics.mean(r[2].corrections for r in runs),
                       statistics.mean(r[2].time for r in runs)))
 
-    print(f"\n{'test':10s} {'passed':>8s} {'plan bar':>9s} {'mean error':>11s} {'corrections':>12s} {'time':>7s}")
+    print(f"\n{'test':10s} {'passed':>8s} {'goal':>9s} {'mean error':>11s} {'corrections':>12s} {'time':>7s}")
     for name, passed, total, bar, error, corrections, time in table:
         err = "-" if name == "L4" else f"{error:.1f} cm"
         print(f"{name:10s} {passed:>4d}/{total:<3d} {bar:>9s} {err:>11s} {corrections:>12.1f} {time:>6.0f}s")

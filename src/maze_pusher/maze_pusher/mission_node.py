@@ -1,36 +1,10 @@
-"""ROS node that runs our mission, on the real TurtleBot or against the simulator node.
+"""ROS node that runs the mission on the TurtleBot or against sim_node.
 
     ros2 run maze_pusher mission --ros-args -p layout:=L1
-    ros2 run maze_pusher mission --ros-args -p mode:=measure   # just print box estimates
-    ros2 run maze_pusher mission --ros-args -p layout:=L1 -p localization:=slam   # SLAM, not AMCL
+    ros2 run maze_pusher mission --ros-args -p mode:=measure   # only print box estimates
 
-Reads   TF odom -> base_link (wheel odometry), TF map -> odom (AMCL's or SLAM's
-        newest correction to the odometry), /aruco_markers (the tag detector,
-        poses in the camera frame), /scan (the LiDAR, to stop a back-up before
-        a wall), /amcl_pose (only with AMCL, to confirm it took our start pose)
-Sends   /cmd_vel, /initialpose (only with AMCL, seeds it at the start cell),
-        /request_nomotion_update (only with AMCL, after each turn: update from a still scan),
-        /maze_pusher/markers (maze, box estimates, and plan for RViz)
-Saves   one CSV per run in log_dir (default ~/maze_pusher_logs)
-
-localization must match robot.launch.py's: amcl (the default), slam, or cartographer.
-
-Safeguards for the real robot, which the plain-Python mission can't see:
-- Don't start until the robot knows where it is on the grid. With AMCL, wait
-  until it reports a pose at the start cell (keep re-sending it). With either
-  SLAM, the map starts where the robot starts, so stand still a moment on the
-  start cross and put the grid there.
-- Time each tag sighting by when it arrived here, not by the robot's clock,
-  which can be off from this computer's by seconds or hours.
-- Stop if odometry stops updating (a Wi-Fi drop or a crashed driver), instead
-  of steering by an old position. Do the same if localization stops updating
-  (usually because /scan stopped).
-- Put the robot on the map with localization's newest map -> odom correction
-  applied to odometry. Asking TF for map -> base_link instead would be about a
-  second late: AMCL stamps each correction 1 s ahead (transform_tolerance), and
-  TF answers at the newest odometry time, which picks the correction AMCL made
-  a second earlier.
-- Ctrl-C, closing the terminal, or a crash all send a stop and save the log.
+localization has to match robot.launch.py (amcl, slam, or cartographer).
+Each run saves a CSV log to log_dir.
 """
 import csv
 import math
@@ -65,7 +39,7 @@ class MissionNode(Node):
         self.declare_parameter("layout", "L1")
         self.declare_parameter("mode", "run")          # "run" or "measure"
         self.declare_parameter("log_dir", "~/maze_pusher_logs")
-        self.declare_parameter("localization", "amcl")  # amcl, slam, or cartographer, as in robot.launch.py
+        self.declare_parameter("localization", "amcl")  # amcl, slam, or cartographer
         self.layout = self.get_parameter("layout").value
         if self.layout not in maze.LAYOUTS:
             raise ValueError(f"unknown layout {self.layout!r}; use one of {', '.join(maze.LAYOUTS)}")
@@ -74,9 +48,9 @@ class MissionNode(Node):
         self.localization = self.get_parameter("localization").value
         if self.localization not in ("amcl", "slam", "cartographer"):
             raise ValueError(f"unknown localization {self.localization!r}; use amcl, slam, or cartographer")
-        self.slam = self.localization != "amcl"  # both SLAMs start their map where the robot starts
+        self.slam = self.localization != "amcl"  # slam and cartographer both start the map at the robot
         has_obstacle = maze.LAYOUTS[self.layout]["obstacle"] is not None
-        leave = maze.LAYOUTS[self.layout].get("leave", False)  # L5: walk out of the maze at the end
+        leave = maze.LAYOUTS[self.layout].get("leave", False)  # L5 drives out of the maze at the end
         self.mission = Mission(expect_obstacle=has_obstacle, leave=leave)
 
         self.tf_buffer = Buffer()
@@ -91,17 +65,17 @@ class MissionNode(Node):
         self.warned_still_scan = False
 
         self.t0 = self.get_clock().now()
-        self.pending = []           # (arrival time, marker message) waiting for their TF
-        self.measured = []          # detections, for measure mode
+        self.pending = []           # (arrival time, msg) until TF catches up
+        self.measured = []          # measure mode only
         self.events_shown = 0
         self.finished = False
-        self.localized = False      # True once the grid is placed (SLAM) or AMCL took the start pose
-        self.slam_since = None      # when SLAM's first map pose arrived
+        self.localized = False      # grid placed (SLAM) or start pose accepted (AMCL)
+        self.slam_since = None
         self.last_odom_stamp = None
         self.last_odom_change = 0.0
         self.last_map_stamp = None
         self.last_map_change = 0.0
-        self.rear_gap, self.rear_gap_time = math.inf, -math.inf  # from the latest LiDAR scan
+        self.rear_gap, self.rear_gap_time = math.inf, -math.inf
         self.next_print = 2.0
         self.create_timer(CONTROL_PERIOD, self.tick)
         self.create_timer(0.5, self.publish_markers)
@@ -117,15 +91,11 @@ class MissionNode(Node):
         return (now - self.t0).nanoseconds * 1e-9
 
     def on_markers(self, msg):
+        # use our clock, the robot's clock can be way off from the laptop's
         self.pending.append((self.seconds(), msg))
 
     def on_scan(self, msg):
-        """Find how far the nearest wall is behind the robot's back (motion.rear_gap).
-
-        Each reading is a distance r at an angle a in the LiDAR's frame. TF says
-        where the LiDAR sits on the robot, so the point in base_link is the
-        LiDAR's position plus r in direction (LiDAR yaw + a).
-        """
+        """Move the scan into base_link and update the gap behind the robot."""
         try:
             tf = self.lookup("base_link", msg.header.frame_id).transform
         except TransformException:
@@ -134,7 +104,7 @@ class MissionNode(Node):
         yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
         points = []
         for i, r in enumerate(msg.ranges):
-            if msg.range_min <= r <= msg.range_max:  # 0, inf, and NaN mean "no reading"
+            if msg.range_min <= r <= msg.range_max:  # also drops 0, inf, NaN
                 a = yaw + msg.angle_min + i * msg.angle_increment
                 points.append((tf.translation.x + r * math.cos(a), tf.translation.y + r * math.sin(a)))
         self.rear_gap, self.rear_gap_time = motion.rear_gap(points), self.seconds()
@@ -144,7 +114,7 @@ class MissionNode(Node):
         return self.tf_buffer.lookup_transform(parent, child, when)
 
     def pose(self, parent, child="base_link"):
-        """The child frame's newest pose in the parent frame, and its stamp (None, None if not ready)."""
+        """Latest (Pose, stamp) of child in parent, or (None, None) if TF isn't ready."""
         try:
             tf = self.lookup(parent, child)
         except TransformException:
@@ -154,13 +124,10 @@ class MissionNode(Node):
         return Pose(t.x, t.y, yaw), (tf.header.stamp.sec, tf.header.stamp.nanosec)
 
     def new_detections(self):
-        """Move waiting tag messages into the map frame.
+        """Turn queued tag messages into map-frame TagDetections.
 
-        Where the camera was, in the odom frame, comes from TF at the image's
-        own stamp (robot clock, same as the robot's TF, so they match). Then
-        localization's newest correction moves it onto the map, the same one
-        the robot's own map pose uses. When the sighting happened, for the
-        mission's "is it fresh?" checks, is when it arrived here (our clock).
+        Camera pose in odom is looked up at the image stamp (robot clock), then the
+        latest map -> odom is applied. The detection time is the arrival time (our clock).
         """
         correction, _ = self.pose("map", "odom")
         out, keep = [], []
@@ -179,7 +146,7 @@ class MissionNode(Node):
                 position = (p.position.x, p.position.y, p.position.z)
                 quaternion = (p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w)
                 if not all(math.isfinite(v) for v in position + quaternion):
-                    continue  # the detector can return NaN for a bad tag
+                    continue  # detector can give NaN for a bad tag
                 x, y, yaw = frames.tag_on_floor(translation, rotation, position, quaternion)  # odom frame
                 tag = compose(correction, Pose(x, y, yaw))                                    # map frame
                 out.append(TagDetection(int(tag_id), tag.x, tag.y, tag.theta, arrived))
@@ -190,7 +157,7 @@ class MissionNode(Node):
         return maze.grid_to_map(Pose(*maze.cell_center(maze.START), 0.0))
 
     def on_amcl_pose(self, msg):
-        """AMCL took our start pose once it reports a pose within 10 cm and 10 degrees of it."""
+        """Set localized once AMCL reports a pose within 10 cm and 10 deg of the start."""
         if self.slam:
             return
         start, p = self.start_pose(), msg.pose.pose
@@ -202,10 +169,9 @@ class MissionNode(Node):
             self.localized = True
 
     def seed_amcl(self):
-        """Tell AMCL the robot starts at the center of the start cell, facing east (as Lab 4 did).
+        """Send the start pose (start cell, facing east) to AMCL until it's accepted.
 
-        Keep sending it every 0.5 s until AMCL confirms, because a message sent
-        before AMCL is ready is simply lost.
+        Runs every 0.5 s since anything sent before AMCL is up gets dropped.
         """
         if self.localized or self.slam:
             return
@@ -221,12 +187,9 @@ class MissionNode(Node):
         self.pose_pub.publish(msg)
 
     def place_grid(self, t, map_pose):
-        """With SLAM, put the grid where the robot stands once SLAM has settled.
+        """SLAM only: after SLAM_SETTLE s, anchor the grid's start cell at the robot's pose.
 
-        SLAM starts its map wherever the robot is, so the map isn't on our grid
-        until we say where the robot started: on the start cross, facing east
-        (maze.place_grid_at_start). Wait SLAM_SETTLE seconds first, so TF is
-        flowing and the robot has stopped moving.
+        Assumes the robot is sitting on the start cross facing east.
         """
         if self.slam_since is None:
             self.slam_since = t
@@ -244,6 +207,8 @@ class MissionNode(Node):
         t = self.seconds()
         detections = self.new_detections()
         (odom, odom_stamp), (correction, map_stamp) = self.pose("odom"), self.pose("map", "odom")
+        # Compose these ourselves. Looking up map -> base_link directly lags ~1 s
+        # because AMCL stamps map -> odom 1 s ahead (transform_tolerance).
         map_pose = compose(correction, odom) if odom is not None and correction is not None else None
         if self.slam and not self.localized and map_pose is not None:
             self.place_grid(t, map_pose)
@@ -276,7 +241,7 @@ class MissionNode(Node):
                         throttle_duration_sec=2.0)
             self.cmd_pub.publish(Twist())
             return
-        rear_gap = self.rear_gap if t - self.rear_gap_time < 1.0 else math.inf  # an old scan says nothing
+        rear_gap = self.rear_gap if t - self.rear_gap_time < 1.0 else math.inf  # ignore scans older than 1 s
         v, w = self.mission.update(t, odom, map_pose, detections, rear_gap)
         cmd = Twist()
         cmd.linear.x, cmd.angular.z = float(v), float(w)
@@ -293,11 +258,10 @@ class MissionNode(Node):
             self.save_log()
 
     def ask_still_scan(self):
-        """After a turn, ask AMCL for one update from the scan of the robot standing still.
+        """After a turn, ask AMCL to update once from a scan taken standing still.
 
-        AMCL only updates after the robot drives 2 cm or turns 1 degree, so
-        without this its newest pose comes from the end of the turn, when the
-        scan was smeared. The simulator has no such service, so it's skipped there.
+        AMCL only updates after 2 cm or ~1 deg of motion, so otherwise its last
+        update is from the smeared scan at the end of the turn. Not in the sim.
         """
         if self.slam:
             return
@@ -309,10 +273,10 @@ class MissionNode(Node):
                                       "but on the robot it means AMCL isn't up")
 
     def measure(self, t, detections, map_pose):
-        """Session 1 helper: print the robot's position and each box's estimate every 2 seconds."""
+        """Print the robot pose and each box estimate every 2 s."""
         if self.slam and not self.localized:
             self.get_logger().info("waiting for SLAM to place the grid (is /scan publishing?)", throttle_duration_sec=2.0)
-            return  # until then, cells would be wrong
+            return
         self.measured = [d for d in self.measured + detections if d.stamp > t - 2.0]
         if t < self.next_print:
             return
@@ -405,9 +369,8 @@ def stop_signal(signum, frame):
 
 
 def main():
-    # Handle Ctrl-C ourselves. With rclpy's own handler, ROS shuts down before
-    # we can send the stop command below. Closing the terminal (SIGHUP) or a
-    # kill (SIGTERM) gets the same treatment as Ctrl-C.
+    # Handle Ctrl-C ourselves: rclpy's handler shuts ROS down before we can
+    # publish the stop below. SIGTERM and SIGHUP are treated the same way.
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     signal.signal(signal.SIGTERM, stop_signal)
     signal.signal(signal.SIGHUP, stop_signal)
@@ -418,14 +381,14 @@ def main():
         node.get_logger().info("stopped")
     finally:
         for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            signal.signal(s, signal.SIG_IGN)  # a second Ctrl-C must not cut the stop short
+            signal.signal(s, signal.SIG_IGN)  # don't let a second Ctrl-C skip the stop
         for _ in range(3):
-            node.cmd_pub.publish(Twist())  # never leave the robot driving
+            node.cmd_pub.publish(Twist())
             time.sleep(0.05)
-        node.cmd_pub.wait_for_all_acked(Duration(seconds=1.0))  # make sure the stop arrived
+        node.cmd_pub.wait_for_all_acked(Duration(seconds=1.0))
         if node.mode == "run" and not node.finished:
             node.mission.result = node.mission.result or "STOPPED"
-            node.save_log()  # every run counts, so keep the log of a stopped one too
+            node.save_log()  # keep logs of stopped runs too
         node.destroy_node()
         rclpy.try_shutdown()
 

@@ -14,18 +14,17 @@ MAX_VERTICES = 12
 
 # Velocity profile
 V_CRUISE = 0.15
-V_MIN = 0.04             # floor, or a polyline corner stops the clock dead
+V_MIN = 0.04             # so a sharp corner doesn't drive v to 0
 A_MAX = 0.30
 MAX_ANGULAR = 2.0
 
-FILLET_RADIUS = 0.30     # upper bound; each corner is sized from its own angle
-MIN_FILLET = 0.03        # below this a fillet is a degenerate micro-arc
+FILLET_RADIUS = 0.30     # max fillet radius
+MIN_FILLET = 0.03        # skip fillets smaller than this
 WAYPOINT_SPACING = 0.02
 
 
 def plot_trajectory(waypoints, obstacles=(), compare=None):
-    """Plot a path. `compare` is drawn dashed underneath, so a smoothed
-    trajectory can be shown against the raw polyline it came from."""
+    """Plot a path. If given, `compare` (the unsmoothed path) is drawn dashed underneath."""
     import matplotlib.pyplot as plt
 
     x_vals = [p[0] for p in waypoints]
@@ -140,10 +139,7 @@ def avoid_obstacles(vertices, obstacles, radius=OBSTACLE_RADIUS,
     if len(vertices) >= MAX_VERTICES:
         print('WARNING: hit the waypoint cap.')
 
-    # Cones whose buffers overlap can push a waypoint so far out that the
-    # path doubles back on itself. The result is collision-free but silly,
-    # and the cusp forces the velocity profile to crawl. Say so rather than
-    # letting it look like a planner success.
+    # overlapping cone buffers can push a waypoint out far enough that the path doubles back
     for i in range(1, len(vertices) - 1):
         before = vertices[i] - vertices[i - 1]
         after = vertices[i + 1] - vertices[i]
@@ -157,11 +153,10 @@ def avoid_obstacles(vertices, obstacles, radius=OBSTACLE_RADIUS,
 
 
 def fillet_radius_for(turn_angle, v_cruise=V_CRUISE, w_max=MAX_ANGULAR):
-    """Smallest fillet that still allows `v_cruise` through the corner.
+    """Smallest fillet radius that keeps v_cruise through a turn of turn_angle.
 
-    The cubic fillet below is not a circular arc; its peak curvature is
-    (8/3) * sin(d/2) / (r * cos(d/2)^2) for a direction change d. Holding
-    cruise speed needs curvature <= w_max / v_cruise, so invert for r.
+    Peak curvature of the cubic fillet is (8/3) sin(d/2) / (r cos^2(d/2)) for a turn d.
+    Setting that equal to w_max / v_cruise and solving gives r.
     """
     half = 0.5 * abs(turn_angle)
     if half < 1e-6:
@@ -174,11 +169,9 @@ def fillet_radius_for(turn_angle, v_cruise=V_CRUISE, w_max=MAX_ANGULAR):
 
 def fillet_corners(vertices, spacing=WAYPOINT_SPACING,
                    max_radius=FILLET_RADIUS):
-    """Round each corner with a cubic Bezier, sized from the corner angle.
+    """Round each corner with a cubic Bezier sized from the corner angle.
 
-    Sampled at roughly `spacing` so the later resample cannot flatten the arc
-    back into a polygon -- the velocity profile reads curvature off these
-    points, and a polygon has none along its chords and spikes at its joins.
+    Samples at about `spacing` so the resample afterwards doesn't flatten the arcs.
     """
     if len(vertices) < 3:
         return [np.asarray(v, dtype=float) for v in vertices]
@@ -204,11 +197,9 @@ def fillet_corners(vertices, spacing=WAYPOINT_SPACING,
         turn = np.pi - np.arccos(cos_legs)
 
         wanted = fillet_radius_for(turn)
-        # Never eat more than half a leg, or neighbouring fillets collide.
+        # at most half of each leg so neighboring fillets don't overlap
         radius = min(max(wanted, 0.0), max_radius, into_len / 2.0, out_len / 2.0)
-        # Short legs would cap the radius down to a micro-arc whose curvature
-        # is far worse than the sharp corner it replaces. Leave those alone
-        # and let the velocity profile slow down through them instead.
+        # too small to help, keep the corner and let the speed profile slow down for it
         if radius < MIN_FILLET:
             smoothed.append(corner)
             continue
@@ -235,17 +226,14 @@ def waypoints_from_vertices(vertices, spacing=WAYPOINT_SPACING):
             points.append(a + (b - a) * (step / steps))
     points.append(np.asarray(vertices[-1], dtype=float))
 
-    # Drop near-duplicates. The threshold has to scale with `spacing`: two
-    # points a micrometre apart are a resampling artefact, but discrete
-    # curvature would read them as a turn over ~zero arc length and report
-    # thousands of 1/m, which the velocity profile then crawls through.
+    # drop near-duplicate points, they make the discrete curvature blow up
     min_gap = 0.25 * spacing
     deduped = [points[0]]
     for p in points[1:]:
         if np.linalg.norm(p - deduped[-1]) > min_gap:
             deduped.append(p)
     if np.linalg.norm(points[-1] - deduped[-1]) > 1e-9:
-        deduped.append(points[-1])     # never drop the goal
+        deduped.append(points[-1])     # keep the goal
     points = deduped
 
     thetas = []
@@ -257,7 +245,7 @@ def waypoints_from_vertices(vertices, spacing=WAYPOINT_SPACING):
 
 
 def path_curvature(points):
-    """Discrete curvature at each point, from the turn between neighbours."""
+    """Discrete curvature at each point: turn angle / average segment length."""
     n = len(points)
     kappa = np.zeros(n)
     for i in range(1, n - 1):
@@ -278,11 +266,9 @@ def path_curvature(points):
 
 def time_parameterise(waypoints, v_cruise=V_CRUISE, a_max=A_MAX,
                       w_max=MAX_ANGULAR, v_min=V_MIN):
-    """[(x, y, theta)] -> [(t, x, y, theta, v)] at a feasible speed profile.
+    """[(x, y, theta)] -> [(t, x, y, theta, v)].
 
-    Forward pass caps acceleration out of the start, backward pass guarantees
-    we can still stop (and can slow down *before* a tight corner, which a
-    pointwise limit cannot see). The trapezoid is emergent, not special-cased.
+    Speed is capped by curvature, then forward and backward passes apply the a_max limit.
     """
     points = [np.asarray(w[:2], dtype=float) for w in waypoints]
     n = len(points)
@@ -293,8 +279,7 @@ def time_parameterise(waypoints, v_cruise=V_CRUISE, a_max=A_MAX,
                    for i in range(n - 1)])
     kappa = path_curvature(points)
 
-    # Curvature limit. The floor matters: a polyline corner has effectively
-    # infinite curvature, which would otherwise stop the clock outright.
+    # v <= w_max / kappa, but never below v_min
     with np.errstate(divide='ignore'):
         v_lim = np.where(kappa > 1e-9, w_max / np.maximum(kappa, 1e-9), v_cruise)
     v_lim = np.clip(v_lim, v_min, v_cruise)
@@ -317,10 +302,9 @@ def time_parameterise(waypoints, v_cruise=V_CRUISE, a_max=A_MAX,
 
 
 def sample_trajectory(timed, t):
-    """Reference state at time t -> (x_d, y_d, xd_dot, yd_dot, finished).
+    """Reference at time t: (x_d, y_d, xd_dot, yd_dot, finished).
 
-    Past the end we hold the final point with zero velocity, which is what
-    lets the controller settle onto the goal instead of running off the array.
+    After the end it holds the last point with zero velocity.
     """
     if not timed:
         return 0.0, 0.0, 0.0, 0.0, True
@@ -347,8 +331,7 @@ def sample_trajectory(timed, t):
     y = y0 + alpha * (y1 - y0)
     speed = v0 + alpha * (v1 - v0)
 
-    # Direction from the chord, never from interpolating theta -- theta wraps,
-    # and blending 179 deg with -179 deg gives 0, which points backwards.
+    # use the chord direction, interpolating theta breaks at the +-pi wrap
     dx, dy = x1 - x0, y1 - y0
     norm = np.hypot(dx, dy)
     if norm < 1e-9:
@@ -370,10 +353,9 @@ def path_clearance(waypoints, obstacles):
 
 
 def plan_trajectory(obstacles_base, robot_pose, mode='bezier', plot=True):
-    """Plan from `robot_pose` (x, y, yaw in odom) to a point GOAL_DISTANCE
-    straight ahead. `obstacles_base` is cone (x, y) in base_link.
+    """Plan from robot_pose (x, y, yaw in odom) to GOAL_DISTANCE straight ahead.
 
-    Returns timed waypoints: [(t, x, y, theta, v)].
+    obstacles_base is a list of cone (x, y) in base_link. Returns [(t, x, y, theta, v)].
     """
     x1, y1, yaw = robot_pose
 
@@ -394,16 +376,12 @@ def plan_trajectory(obstacles_base, robot_pose, mode='bezier', plot=True):
         vertices = fillet_corners(vertices)
 
     waypoints = waypoints_from_vertices(vertices)
-    # 'straight' is the naive path-to-trajectory conversion: constant velocity
-    # along each segment, with no curvature awareness. That is what makes it
-    # jerky at a corner. 'bezier' both rounds the corner and slows for whatever
-    # curvature is left.
+    # 'straight' ignores curvature (only the accel limit), so it's jerky at corners
     timed = time_parameterise(
         waypoints,
         w_max=(MAX_ANGULAR if mode == 'bezier' else np.inf),
     )
     if plot:
-        # In bezier mode, show the polyline it was smoothed from underneath.
         compare = (waypoints_from_vertices(raw) if mode == 'bezier'
                    and len(raw) > 2 else None)
         plot_trajectory(waypoints, [(o[0], o[1]) for o in obstacles], compare)
@@ -427,7 +405,7 @@ def main(args=None):
 
     print(f'goal: {GOAL_DISTANCE:.3f} m   buffer: {OBSTACLE_RADIUS} m   '
           f'cruise: {V_CRUISE} m/s   w_max: {MAX_ANGULAR} rad/s')
-    print('  (a sharp corner forces a slow "slowest"; a rounded one does not)')
+    print('  (bezier should have a higher "slowest" than straight)')
     for name, obstacles_base in scenarios.items():
         for mode in ('straight', 'bezier'):
             timed = plan_trajectory(obstacles_base, robot_pose,
@@ -437,7 +415,7 @@ def main(args=None):
             duration = timed[-1][0]
             points = [np.array([r[1], r[2]]) for r in timed]
             k_max = path_curvature(points).max()
-            # slowest point in the interior: the ends are zero by construction
+            # skip the endpoints, v = 0 there
             v_slow = min((r[4] for r in timed[1:-1]), default=0.0)
             verdict = 'HITS CONE' if clear < OBSTACLE_RADIUS else 'ok'
             print(f'  {name:28s} {mode:9s} clear={clear:6.3f}  '

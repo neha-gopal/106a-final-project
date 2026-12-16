@@ -18,7 +18,7 @@ MAX_LINEAR = 0.22
 MAX_ANGULAR = 2.0
 CONTROL_PERIOD = 0.05
 
-# Plan once: the cones leave the camera's view as soon as the robot turns.
+# plan once, since the cones leave the camera view as soon as the robot turns
 SNAPSHOT_FRAMES = 10
 CLUSTER_RADIUS = 0.25
 MIN_SIGHTING_FRACTION = 0.5
@@ -142,9 +142,7 @@ class TurtleBotController(Node):
             return
         x, y, theta = pose
 
-        # Plan from the controlled point, not the robot's center. Otherwise
-        # t=0 opens with an offset_l error pulling backwards and the robot
-        # crawls off the line.
+        # start the plan at the controlled point so there's no offset_l error at t=0
         start = (x + self.offset_l * math.cos(theta),
                  y + self.offset_l * math.sin(theta),
                  theta)
@@ -176,8 +174,7 @@ class TurtleBotController(Node):
 
     @staticmethod
     def _consolidate(frames):
-        """Median cone positions across frames, dropping anything that
-        appeared in fewer than half of them."""
+        """Median cone positions over the frames, dropping cones seen in fewer than half."""
         clusters = []
         for frame in frames:
             for point in frame:

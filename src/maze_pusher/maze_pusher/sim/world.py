@@ -1,13 +1,7 @@
-"""A small 2D simulator of our TurtleBot3 Burger pushing boxes in the maze.
+"""Simple 2D sim of the TurtleBot pushing boxes in the maze (not Gazebo).
 
-This is not Gazebo. It models only what our code needs: driving, bumping into
-walls, pushing boxes, wheel odometry, an AMCL-style map pose, ArUco tag
-detections, and a LiDAR that sees the walls. Units are meters, seconds, and radians. Positions inside the
-simulator are in the grid frame (see maze.py); what it reports to our code
-is in the map and odom frames, like the real robot.
-
-The numbers in CAPITALS are guesses about the real world. Replace them with
-what we measure in Session 1. Numbers we control live in settings.py.
+Internally everything is in the grid frame; outputs are in map/odom like the real robot.
+The CAPITAL constants below are rough guesses about the real world.
 """
 import math
 from collections import namedtuple
@@ -30,37 +24,35 @@ MAX_ALPHA = 5.0                  # rad/s^2
 BODY = rectangle(-settings.BODY_BACK, settings.BODY_FRONT,
                  -settings.BODY_HALF_WIDTH, settings.BODY_HALF_WIDTH)  # footprint around base_link
 
-# LiDAR (LDS-02). It sits above the boxes, so it only sees walls.
+# LDS-02 lidar, mounted above the boxes so it only sees walls
 LIDAR_X = -0.032                 # base_scan is 3.2 cm behind base_link
-LIDAR_RANGE = (0.16, 3.5)        # m; nearer or farther gives no reading
-LIDAR_BEAMS = 360                # one reading per degree, counterclockwise from straight ahead
-LIDAR_RATE = 5                   # scans per second
+LIDAR_RANGE = (0.16, 3.5)        # m, no reading outside this
+LIDAR_BEAMS = 360                # 1 per deg, CCW from straight ahead
+LIDAR_RATE = 5                   # Hz
 
 # Camera
-CAMERA_MOUNT = rectangle(settings.BODY_FRONT, settings.CAMERA_X + 0.01, -0.02, 0.02)  # hits walls, passes over low boxes
-CAMERA_FOV = math.radians(60)    # horizontal field of view
-TAG_RANGE = (settings.TAG_MIN_X - settings.CAMERA_X, 1.0)  # tags read reliably between these distances from the camera lens
-TAG_MAX_ANGLE = math.radians(65) # tags seen more edge-on than this are missed
-BLUR_TURN_RATE = 0.6             # turning faster than this (rad/s) blurs the image
-CAMERA_RATE = 10                 # images per second
+CAMERA_MOUNT = rectangle(settings.BODY_FRONT, settings.CAMERA_X + 0.01, -0.02, 0.02)  # hits walls, clears boxes
+CAMERA_FOV = math.radians(60)    # horizontal
+TAG_RANGE = (settings.TAG_MIN_X - settings.CAMERA_X, 1.0)  # m from the lens
+TAG_MAX_ANGLE = math.radians(65) # more edge-on than this = missed
+BLUR_TURN_RATE = 0.6             # rad/s, faster turns blur the image
+CAMERA_RATE = 10                 # Hz
 
 # Pushing
-PUSH_SLIP = 0.03                 # while pushing, the robot really moves 3% less than odometry says
-SPIN = 1.0                       # how fast an off-center contact turns the box
-ROTATION_NOISE = math.radians(2) # random turn per 10 cm of pushing (uneven floor)
+PUSH_SLIP = 0.03                 # robot moves 3% less than odom says while pushing
+SPIN = 1.0                       # how much off-center contact turns the box
+ROTATION_NOISE = math.radians(2) # per 10 cm pushed (uneven floor)
 
 # Sensor noise
-ODOM_SCALE_STD = 0.01            # odometry distance and turn errors (fixed for a run)
+ODOM_SCALE_STD = 0.01            # scale error, fixed for a run
 AMCL_XY_STD = 0.015
 AMCL_THETA_STD = math.radians(1)
-TAG_XY_STD = 0.01                # per meter of distance to the tag
-TAG_YAW_STD = math.radians(2)    # grows when a tag is seen head-on
+TAG_XY_STD = 0.01                # per meter to the tag
+TAG_YAW_STD = math.radians(2)    # worse when seen head-on
 
 WALL_THICKNESS = 0.01
 
-# A tag as the camera sees it: relative to base_link (forward, left, and the
-# direction the tag faces). The ROS simulator node turns this into the
-# camera-frame pose that the real tag detector publishes.
+# tag pose in base_link; sim_node converts it to the camera frame
 CameraTag = namedtuple("CameraTag", "id forward left yaw stamp")
 
 
@@ -69,15 +61,15 @@ class Box:
     name: str
     x: float
     y: float
-    psi: float   # rotation about the vertical
-    tag: int     # the same tag ID is on all four sides
+    psi: float   # yaw
+    tag: int     # same ID on all four sides
 
     def polygon(self):
         h = settings.BOX_SIZE / 2
         return transform(rectangle(-h, h, -h, h), self.x, self.y, self.psi)
 
     def faces(self):
-        """Yield (tag id, tag center x, tag center y, direction the tag faces) for each side."""
+        """(tag id, x, y, facing angle) for the tag on each side."""
         for k in range(4):
             a = self.psi + k * math.pi / 2
             half = settings.BOX_SIZE / 2
@@ -85,7 +77,7 @@ class Box:
 
 
 def advance(pose, distance, turn):
-    """Drive a pose forward by distance while turning by turn."""
+    """Move forward by distance while turning by turn (midpoint heading)."""
     heading = pose.theta + turn / 2
     return Pose(pose.x + distance * math.cos(heading), pose.y + distance * math.sin(heading),
                 wrap(pose.theta + turn))
@@ -98,16 +90,16 @@ def wall_polygon(a, b):
 
 
 class MazeSim:
-    """The whole simulated world. See sim/README.md for how to use it."""
+    """Robot, boxes, and walls for one run."""
 
     def __init__(self, layout="L1", seed=0):
         self.rng = np.random.default_rng(seed)
         self.layout = layout
         self.time = 0.0
         x0, y0 = maze.cell_center(maze.START)
-        self.robot = Pose(x0, y0, 0.0)        # true pose; our code never gets to read this
-        self.odom_origin = Pose(x0, y0, 0.0)  # where the odom frame started
-        self.v = 0.0                          # speeds the wheels are really doing
+        self.robot = Pose(x0, y0, 0.0)        # true pose, the mission never sees it
+        self.odom_origin = Pose(x0, y0, 0.0)
+        self.v = 0.0                          # actual wheel speeds
         self.w = 0.0
         self.pushing = False
         self.stuck = False
@@ -120,8 +112,8 @@ class MazeSim:
             if setup[name] is not None:
                 x, y = maze.cell_center(setup[name])
                 self.boxes[name] = Box(name, x, y, 0.0, tag)
-        self.last_image = []                  # tags in the latest image, for the viewer
-        self.last_scan = np.full(LIDAR_BEAMS, math.inf)  # latest LiDAR ranges; inf = no reading
+        self.last_image = []                  # for the viewer
+        self.last_scan = np.full(LIDAR_BEAMS, math.inf)  # inf = no reading
         self._cmd = (0.0, 0.0)
         self._odom = Pose(0.0, 0.0, 0.0)
         self._odom_scale = 1 + self.rng.normal(0, ODOM_SCALE_STD, size=2)
@@ -132,74 +124,67 @@ class MazeSim:
         self._unread = []
         self._unread_camera = []
 
-    # ---- What our code uses (each one stands for a ROS topic) ----
+    # stand-ins for the ROS topics
 
     def cmd_vel(self, v, w):
-        """Set forward speed (m/s) and turn rate (rad/s), like publishing /cmd_vel.
-
-        Like the real TurtleBot, speeds are cut down to steps of 0.01 (m/s and rad/s).
-        """
+        """Like /cmd_vel. Truncated to 0.01 steps like the real TurtleBot."""
         v, w = math.trunc(v * 100) / 100, math.trunc(w * 100) / 100
         self._cmd = (float(np.clip(v, -MAX_V, MAX_V)), float(np.clip(w, -MAX_W, MAX_W)))
 
     def step(self, seconds=DT):
-        """Run the world forward."""
         for _ in range(max(1, round(seconds / DT))):
             self.time += DT
             self._physics()
             self._sensors()
 
     def odom(self):
-        """Wheel odometry in the odom frame, which starts at (0, 0, 0), like /odom."""
+        """Like /odom; the odom frame starts at (0, 0, 0)."""
         return self._odom
 
     def amcl_pose(self):
-        """Robot pose in the map frame with AMCL-like error, like /amcl_pose."""
+        """Like /amcl_pose: map-frame pose with some error."""
         e = self._amcl_error
         believed = Pose(self.robot.x + e[0], self.robot.y + e[1], wrap(self.robot.theta + e[2]))
         return maze.grid_to_map(believed)
 
     def tag_detections(self):
-        """Tags seen since the last call, oldest first, in the map frame (TagDetection)."""
+        """TagDetections (map frame) since the last call, oldest first."""
         unread, self._unread = self._unread, []
         return unread
 
     def lidar_points(self):
-        """The latest LiDAR readings as (x, y) points around base_link, like /scan moved by TF."""
+        """Latest scan as (x, y) points in base_link."""
         angles = np.arange(LIDAR_BEAMS) * 2 * math.pi / LIDAR_BEAMS
         ok = np.isfinite(self.last_scan)
         r, a = self.last_scan[ok], angles[ok]
         return list(zip(LIDAR_X + r * np.cos(a), r * np.sin(a)))
 
     def camera_tags(self):
-        """The same tags relative to the robot (CameraTag), for the ROS simulator node."""
+        """Same tags as CameraTags, for sim_node."""
         unread, self._unread_camera = self._unread_camera, []
         return unread
 
-    # ---- Truth and setup (for tests, grading, and plots only) ----
+    # ground truth, only for tests and plots
 
     def block_error(self):
-        """Distance from the block's center to the target cell's center."""
+        """Distance from the block center to the target cell center."""
         tx, ty = maze.cell_center(maze.TARGET)
         block = self.boxes["block"]
         return math.hypot(block.x - tx, block.y - ty)
 
     def place_robot(self, x, y, theta):
-        """Pick the robot up and put it down somewhere else. Odometry doesn't notice."""
+        """Teleport the robot (odom doesn't change)."""
         self.robot = Pose(x, y, theta)
 
     def place_box(self, name, x, y, psi=0.0):
-        """Move a box by hand, like a person sliding it."""
         self.boxes[name] = replace(self.boxes[name], x=x, y=y, psi=psi)
-
-    # ---- Inside the simulator ----
 
     def _physics(self):
         v_cmd, w_cmd = self._cmd
         self.v += float(np.clip(v_cmd - self.v, -MAX_ACCEL * DT, MAX_ACCEL * DT))
         self.w += float(np.clip(w_cmd - self.w, -MAX_ALPHA * DT, MAX_ALPHA * DT))
 
-        # Odometry counts what the wheels turned, even if the robot slips or is stuck.
+        # odom integrates wheel speed even when slipping or stuck
         scale_v, scale_w = self._odom_scale
         self._odom = advance(self._odom, self.v * scale_v * DT, self.w * scale_w * DT)
 
@@ -232,19 +217,16 @@ class MazeSim:
         return True
 
     def _pushed(self, box, push, body):
-        """Where a box ends up when the robot shoves it by the vector push.
+        """Box after being pushed by the vector push.
 
-        The box slides straight out of the robot and turns about its center
-        if the contact is to one side of it. With the robot's flat front on a
-        face, the contact jumps to the other side as soon as the box tilts, so
-        the box squares up and stays straight, as long as the front covers the
-        middle of the face. Push farther off-center than that and it spins.
+        Off-center contact turns it about its center. A flat front covering
+        the middle of the face keeps it square.
         """
         distance = float(np.hypot(*push))
         direction = push / distance
         center = np.array([box.x, box.y])
         contact = contact_point(body, box.polygon(), center - direction * settings.BOX_SIZE / 2)
-        offset = cross(direction, contact - center)  # sideways distance from the center line
+        offset = cross(direction, contact - center)  # sideways offset from center line
         turn = -SPIN * offset * distance / (settings.BOX_SIZE / 2) ** 2
         turn += self.rng.normal(0, ROTATION_NOISE * math.sqrt(distance / 0.10))
         return replace(box, x=box.x + push[0], y=box.y + push[1], psi=box.psi + turn)
@@ -262,13 +244,13 @@ class MazeSim:
             self.last_scan = self._scan()
 
     def _scan(self):
-        """Cast one ray per beam and keep the nearest wall each one hits (wall center lines, no noise)."""
+        """Ray-cast each beam against the wall center lines. No noise."""
         r = self.robot
         origin = np.array([r.x + LIDAR_X * math.cos(r.theta), r.y + LIDAR_X * math.sin(r.theta)])
         angles = r.theta + np.arange(LIDAR_BEAMS) * 2 * math.pi / LIDAR_BEAMS
         d = np.stack([np.cos(angles), np.sin(angles)], axis=1)[:, None, :]  # beams x 1 x 2
         a, e = self._wall_start - origin, self._wall_end - self._wall_start  # walls x 2
-        # Solve origin + t d = start + u e for every beam and wall (2D cross products).
+        # solve origin + t*d = start + u*e for every beam/wall pair
         denom = d[..., 0] * e[:, 1] - d[..., 1] * e[:, 0]
         with np.errstate(divide="ignore", invalid="ignore"):
             t = (a[:, 0] * e[:, 1] - a[:, 1] * e[:, 0]) / denom
@@ -284,7 +266,7 @@ class MazeSim:
         r = self.robot
         camera = np.array([r.x + settings.CAMERA_X * math.cos(r.theta),
                            r.y + settings.CAMERA_X * math.sin(r.theta)])
-        believed = self.amcl_pose()  # our code only knows where the robot is through AMCL
+        believed = self.amcl_pose()
         obstacles = self.walls + [b.polygon() for b in self.boxes.values()]
         seen = []
         for box in self.boxes.values():
@@ -307,12 +289,12 @@ class MazeSim:
         r = self.robot
         c, s = math.cos(r.theta), math.sin(r.theta)
         dx, dy = tx - r.x, ty - r.y
-        # The tag relative to the robot, as the camera sees it, with noise.
+        # tag in base_link, plus noise
         forward = c * dx + s * dy + self.rng.normal(0, TAG_XY_STD * distance)
         left = -s * dx + c * dy + self.rng.normal(0, TAG_XY_STD * distance)
         yaw = wrap(facing - r.theta + self.rng.normal(0, TAG_YAW_STD * (1 + 2 * math.cos(view))))
         self._unread_camera.append(CameraTag(tag, forward, left, yaw, self.time))
-        # Moved into the map frame using the pose our code believes (AMCL), like TF does.
+        # to map frame using the AMCL pose (like TF), not the true pose
         c, s = math.cos(believed.theta), math.sin(believed.theta)
         detection = TagDetection(tag, believed.x + c * forward - s * left,
                                  believed.y + s * forward + c * left,

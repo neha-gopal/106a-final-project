@@ -1,9 +1,9 @@
-"""Run our mission against the simulator, the same way the ROS node runs it on the robot."""
+"""Runs the mission in the simulator with the same loop as mission_node."""
 from maze_pusher import maze, motion
 from maze_pusher.mission import Mission
 from maze_pusher.sim.world import MazeSim
 
-CONTROL_PERIOD = 0.05  # the ROS node runs the mission at 20 Hz too
+CONTROL_PERIOD = 0.05  # 20 Hz, matches mission_node
 
 
 def make(layout="L1", seed=0):
@@ -14,7 +14,7 @@ def make(layout="L1", seed=0):
 
 
 def run(layout="L1", seed=0, max_time=600.0, on_tick=None):
-    """Play one run. on_tick(sim, mission) is called every physics step (for drawing)."""
+    """One run. on_tick(sim, mission) is called every physics step, for drawing."""
     sim, mission = make(layout, seed)
     next_control = 0.0
     while sim.time < max_time and not mission.result:

@@ -1,4 +1,4 @@
-"""The camera and tag rotations agree with each other (no ROS needed)."""
+"""Camera and tag frame math (no ROS needed)."""
 import math
 
 import numpy as np
@@ -7,7 +7,7 @@ from maze_pusher import frames, settings
 
 
 def map_from_camera(robot_x, robot_y, robot_yaw):
-    """The map <- camera transform for a robot pose, built the way TF chains it."""
+    """map <- camera transform for a robot pose, chained the same way TF does it."""
     c = frames.camera_transform()
     r_base = frames.rpy_to_matrix(0, 0, robot_yaw)
     r_cam = frames.rpy_to_matrix(c["roll"], c["pitch"], c["yaw"])

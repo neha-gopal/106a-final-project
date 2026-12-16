@@ -1,4 +1,4 @@
-"""The motions, tried in the simulator."""
+"""Motion primitives run in the simulator."""
 import math
 
 from maze_pusher import maze, settings
@@ -52,8 +52,7 @@ def test_back_up_keeps_its_heading():
 
 
 def test_back_up_squares_up_with_the_corridor():
-    # A push ended 6 degrees off the grid. Backing up holding that crooked heading
-    # would drift toward a side wall; given the corridor's heading, it squares up.
+    # robot starts 6 deg off the grid, like after a crooked push
     sim = MazeSim("empty", seed=0)
     x, y = maze.cell_center((2, 2))  # open to the west
     sim.place_robot(x, y, math.radians(6))

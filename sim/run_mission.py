@@ -1,4 +1,4 @@
-"""Watch our real mission code run in the simulator.
+"""Run the mission in the simulator and watch it.
 
     python3 sim/run_mission.py L3               # any layout: L1, L3, L4, L5
     python3 sim/run_mission.py L3 --seed 4      # different noise
@@ -13,7 +13,7 @@ from maze_pusher.sim.runner import run
 
 
 def watch(args):
-    """Run with a window (or into a GIF), redrawing every so often."""
+    """Run with a live window, or save to a GIF."""
     import matplotlib
     if args.gif:
         matplotlib.use("Agg")
@@ -22,7 +22,7 @@ def watch(args):
     from viewer import Viewer
 
     writer = PillowWriter(fps=12) if args.gif else None
-    period = 0.5 if args.gif else 0.1   # seconds of simulated time between drawings
+    period = 0.5 if args.gif else 0.1   # sim seconds between frames
     view, next_frame = None, 0.0
 
     def on_tick(sim, mission):
@@ -43,7 +43,7 @@ def watch(args):
     sim, mission = run(args.layout, seed=args.seed, on_tick=on_tick)
     view.draw()
     if writer:
-        for _ in range(18):  # hold the last picture for a moment
+        for _ in range(18):  # hold the last frame
             writer.grab_frame()
         writer.finish()
     return sim, mission

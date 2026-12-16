@@ -1,8 +1,7 @@
-"""3D rotations for the camera and the tags (the only place we need them).
+"""3D rotation helpers for the camera and tag frames.
 
-The camera frame is an optical frame: z points out of the lens, x right, y
-down. A tag frame (from OpenCV) has z pointing out of the tag toward the
-camera, x to the right along the tag, and y up along the tag.
+Camera (optical frame): z out of the lens, x right, y down.
+Tag (OpenCV): z out of the tag toward the camera, x right, y up.
 """
 import math
 
@@ -12,7 +11,7 @@ from maze_pusher import settings
 
 
 def rpy_to_matrix(roll, pitch, yaw):
-    """Rotation from roll, pitch, yaw (the order static_transform_publisher uses)."""
+    """R = Rz(yaw) Ry(pitch) Rx(roll), same convention as static_transform_publisher."""
     cr, sr = math.cos(roll), math.sin(roll)
     cp, sp = math.cos(pitch), math.sin(pitch)
     cy, sy = math.cos(yaw), math.sin(yaw)
@@ -31,7 +30,7 @@ def quaternion_to_matrix(x, y, z, w):
 
 
 def matrix_to_quaternion(m):
-    """(x, y, z, w) for a rotation matrix."""
+    """Rotation matrix -> (x, y, z, w)."""
     trace = m[0, 0] + m[1, 1] + m[2, 2]
     if trace > 0:
         s = 2 * math.sqrt(trace + 1)
@@ -47,7 +46,7 @@ def matrix_to_quaternion(m):
 
 
 def camera_transform():
-    """base_link -> camera, the same numbers the launch files give static_transform_publisher."""
+    """base_link -> camera. The launch files pass these to static_transform_publisher."""
     tilt = math.radians(settings.CAMERA_TILT_DEG)
     return {"x": settings.CAMERA_X, "y": 0.0, "z": settings.CAMERA_Z,
             "roll": -(math.pi / 2 + tilt), "pitch": 0.0, "yaw": -math.pi / 2}
@@ -61,23 +60,22 @@ def _camera_pose():
 def tag_in_camera(forward, left, yaw):
     """Camera-frame position and quaternion of an upright tag at camera height.
 
-    forward, left: the tag center relative to base_link. yaw: the direction
-    the tag faces, relative to the robot's heading.
+    forward, left: tag center in base_link. yaw: way the tag faces, relative to the robot.
     """
     cam_t, cam_r = _camera_pose()
     p_base = np.array([forward, left, cam_t[2]])
-    n = np.array([math.cos(yaw), math.sin(yaw), 0.0])     # tag z: out of the tag
-    up = np.array([0.0, 0.0, 1.0])                         # tag y: up
+    n = np.array([math.cos(yaw), math.sin(yaw), 0.0])     # tag z
+    up = np.array([0.0, 0.0, 1.0])                         # tag y
     r_base_tag = np.column_stack([np.cross(up, n), up, n])
     position = cam_r.T @ (p_base - cam_t)
     return position, matrix_to_quaternion(cam_r.T @ r_base_tag)
 
 
 def tag_on_floor(translation, rotation, tag_position, tag_quaternion):
-    """Move a camera-frame tag into a floor frame (odom or map) and flatten it: (x, y, yaw).
+    """Camera-frame tag -> (x, y, yaw) in a floor frame (odom or map).
 
-    translation and rotation (x, y, z, w) are that frame's <- camera transform from TF.
-    yaw is the direction the tag's z axis points, projected onto the floor.
+    translation, rotation (x, y, z, w): floor frame <- camera, from TF.
+    yaw is the tag's z axis projected onto the floor.
     """
     r = quaternion_to_matrix(*rotation)
     p = r @ np.asarray(tag_position) + np.asarray(translation)

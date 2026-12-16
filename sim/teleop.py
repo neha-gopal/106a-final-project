@@ -18,6 +18,7 @@ from matplotlib.animation import FuncAnimation
 from maze_pusher.sim.world import MAX_V, MAX_W, MazeSim
 from viewer import Viewer
 
+# matplotlib binds s to save by default
 plt.rcParams["keymap.save"] = [k for k in plt.rcParams["keymap.save"] if k != "s"]
 
 

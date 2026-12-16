@@ -1,13 +1,7 @@
-"""ROS node that stands in for the TurtleBot, its camera, the tag detector, and AMCL.
+"""Fake TurtleBot, camera, ArUco detector, and AMCL, running our 2D sim in real time.
 
-It runs our 2D simulator in real time and talks on the same topics and TF
-frames as the real robot, so the mission node can't tell the difference.
-
-Reads   /cmd_vel
-Sends   TF map -> odom and /amcl_pose (like AMCL), TF odom -> base_link (like the wheels),
-        /odom, /aruco_markers (tag poses in the camera frame, like ros2_aruco),
-        /scan and TF base_link -> base_scan (like the LiDAR), /sim/truth (where things really are, for RViz)
-The base_link -> camera transform comes from the launch file, as on the robot.
+Uses the same topics and TF frames as the real robot (base_link -> camera comes
+from the launch file), plus /sim/truth with the true box and robot outlines for RViz.
 """
 import math
 import signal
@@ -36,8 +30,7 @@ class SimNode(Node):
         super().__init__("sim")
         self.declare_parameter("layout", "L1")
         self.declare_parameter("seed", 0)
-        # Pretend the robot's clock is this many seconds off from ours. A real
-        # TurtleBot stamps TF, odometry, and images with its own clock.
+        # seconds to shift our stamps by, since the real robot stamps with its own clock
         self.declare_parameter("clock_offset", 0.0)
         self.clock_offset = Duration(seconds=float(self.get_parameter("clock_offset").value))
         layout = self.get_parameter("layout").value
@@ -88,7 +81,7 @@ class SimNode(Node):
         self.odom_pub.publish(msg)
 
         tags = self.sim.camera_tags()
-        self.sim.tag_detections()  # the map-frame copies aren't used here; TF does that job
+        self.sim.tag_detections()  # just clears the map-frame queue, TF handles frames here
         if tags:
             markers = ArucoMarkers()
             markers.header.stamp, markers.header.frame_id = stamp, "camera"
@@ -102,7 +95,7 @@ class SimNode(Node):
             self.tag_pub.publish(markers)
 
     def publish_amcl_pose(self):
-        """Like AMCL's /amcl_pose, which the mission waits for before it starts."""
+        """Fake /amcl_pose, the mission waits for it before starting."""
         pose = self.sim.amcl_pose()
         msg = PoseWithCovarianceStamped()
         msg.header.stamp = (self.get_clock().now() + self.clock_offset).to_msg()
@@ -158,7 +151,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        signal.signal(signal.SIGINT, signal.SIG_IGN)  # a second Ctrl-C mustn't interrupt shutdown
+        signal.signal(signal.SIGINT, signal.SIG_IGN)  # ignore a second Ctrl-C during shutdown
         node.destroy_node()
         rclpy.try_shutdown()
 

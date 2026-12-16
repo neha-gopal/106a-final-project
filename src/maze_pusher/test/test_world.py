@@ -1,4 +1,4 @@
-"""Checks that the simulator behaves like the real world in the ways we rely on."""
+"""Sanity checks on the simulator physics and sensors."""
 import math
 
 from maze_pusher import maze, settings
@@ -62,7 +62,7 @@ def test_a_box_cannot_be_pushed_through_a_wall():
     sim.step(8.0)
     south_side = sim.boxes["block"].y - HALF
     assert sim.stuck
-    # The camera mount sticks out past a 2 in box, so it hits the wall a few cm first.
+    # the camera mount sticks out past a 2 in box, so it hits the wall a few cm first
     assert -maze.CELL / 2 < south_side < -maze.CELL / 2 + 0.05
 
 

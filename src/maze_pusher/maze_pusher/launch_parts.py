@@ -1,11 +1,11 @@
-"""Pieces both launch files share, so the robot and the simulator use the same camera numbers."""
+"""Launch pieces shared by robot.launch.py and sim.launch.py."""
 from launch_ros.actions import Node
 
 from maze_pusher import frames
 
 
 def camera_transform_node():
-    """base_link -> camera, from settings.py (replaces the placeholder in Lab 4's tag_launch.py)."""
+    """Static base_link -> camera transform, numbers from settings.py."""
     c = frames.camera_transform()
     return Node(
         package="tf2_ros",

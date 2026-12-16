@@ -1,4 +1,4 @@
-"""The planner column of the plan's test table (Section 9)."""
+"""Planner tests on the maze layouts."""
 from maze_pusher import maze
 from maze_pusher.planner import Move, count_pushes, plan, walk_path
 
@@ -44,9 +44,7 @@ def test_L5_pushes_the_obstacle_north_then_leaves():
 
 
 def test_L3_has_no_way_out():
-    # L3's obstacle can only go west into (0, 2), the one way to the exit, so
-    # the block can be delivered but the robot can't leave. That's why L5 uses
-    # different boxes.
+    # the obstacle can only be pushed west into (0, 2), which is the only way to the exit
     assert plan(maze.START, *layout("L3")) is not None
     assert plan(maze.START, *layout("L3"), exit=maze.EXIT) is None
 

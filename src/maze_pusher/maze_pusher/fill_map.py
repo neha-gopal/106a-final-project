@@ -1,14 +1,9 @@
-"""Draw maze.py's walls into a scanned map wherever the scan missed them.
+"""Add maze.py walls to a Cartographer map where the scan missed them.
 
     ros2 run maze_pusher fill_map src/maze_pusher/maps/maze
 
-Run it after saving a Cartographer map and setting MAP_TO_GRID, then rebuild.
-AMCL can only match a lidar hit against a wall that is in its map, so a wall
-the scan never saw makes localization worse right next to it. Everything the
-scan saw is kept. A wall pixel is added only where maze.py has a wall and the
-scan has none within NEAR pixels, so a scanned wall that sits a little off
-maze.py's line is left alone. The untouched scan is saved once as
-<prefix>_scan.pgm, and every run starts from that copy.
+Run after setting MAP_TO_GRID, then rebuild. The raw scan is saved once as
+<prefix>_scan.pgm and every run starts from that copy.
 """
 import math
 import os
@@ -18,11 +13,11 @@ import sys
 from maze_pusher import maze
 
 WALL = 0
-NEAR = 2   # pixels; at 5 cm per pixel, a scanned wall within 10 cm counts as the same wall
+NEAR = 2   # pixels (10 cm at 5 cm/px); a scanned wall this close counts as the same wall
 
 
 def read_yaml(prefix):
-    """The map's resolution and origin (x, y)."""
+    """Returns resolution and origin [x, y] from the map yaml."""
     info = {}
     with open(prefix + ".yaml") as f:
         for line in f:
@@ -38,7 +33,7 @@ def read_pgm(path):
     with open(path, "rb") as f:
         data = f.read()
     fields, i = [], 0
-    while len(fields) < 4:  # P5, width, height, max value; skip comments
+    while len(fields) < 4:  # P5, width, height, maxval
         while data[i:i + 1].isspace():
             i += 1
         if data[i:i + 1] == b"#":
@@ -61,10 +56,10 @@ def write_pgm(path, rows):
 
 
 def pixel(x, y, rows, resolution, origin):
-    """(row, column) of the pixel AMCL reads at a map-frame point; row 0 is the top of the image.
+    """(row, col) of the pixel AMCL reads at map point (x, y). Row 0 is the top.
 
-    AMCL rounds to the nearest pixel where it should round down, so it reads
-    every pixel half a pixel off, and MAP_TO_GRID allows for that (see maze.py).
+    AMCL rounds to the nearest pixel instead of flooring, so it reads every
+    pixel half a pixel off. MAP_TO_GRID already accounts for this.
     """
     col = math.floor((x - origin[0]) / resolution + 0.5)
     row = len(rows) - 1 - math.floor((y - origin[1]) / resolution + 0.5)
@@ -78,7 +73,7 @@ def wall_near(rows, row, col):
 
 
 def wall_pixels(a, b, rows, resolution, origin):
-    """Every map pixel along one maze.py wall, from corner a to corner b."""
+    """Map pixels along the wall from corner a to corner b."""
     (x0, y0), (x1, y1) = maze.corner_point(a), maze.corner_point(b)
     steps = math.ceil(math.hypot(x1 - x0, y1 - y0) / (resolution / 2))
     found = []

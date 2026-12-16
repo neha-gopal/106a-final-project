@@ -1,4 +1,4 @@
-"""Draws the simulator (and, if given, what our mission believes) with matplotlib."""
+"""Matplotlib view of the simulator, plus the mission's estimates and plan if given."""
 import math
 
 import setup_path  # noqa: F401
@@ -23,7 +23,7 @@ class Viewer:
         h = maze.CELL / 2
         top = maze.CELL * maze.SIZE - h
         ax.set_xlim(-h - 0.05, top + 0.05)
-        ax.set_ylim(-h - 0.05, top + maze.CELL + 0.05)  # one cell above the maze, so L5's exit shows
+        ax.set_ylim(-h - 0.05, top + maze.CELL + 0.05)  # extra row so the L5 exit shows
         ax.set_aspect("equal")
         ax.set_title(title, fontsize=10)
         ticks = [maze.CELL * i for i in range(maze.SIZE)]

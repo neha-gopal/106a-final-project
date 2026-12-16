@@ -1,30 +1,15 @@
-"""Everything the mission needs on the real TurtleBot, except the mission itself.
+"""Robot-side launch: camera TF, the ros2_aruco node, and localization.
 
-Start the robot as in Lab 4 first. Put it on the (2,0) cross facing east. Then:
+Bring up the robot as in Lab 4, put it on the (2,0) cross facing east, then
     ros2 launch maze_pusher robot.launch.py robot:=apple
-    ros2 run maze_pusher mission --ros-args -p layout:=L1     # in a second terminal
+    ros2 run maze_pusher mission --ros-args -p layout:=L1
 
-Check `ros2 topic list` first. If the camera is on /apple/image_raw, pass
-robot:=apple as above. If it is just /image_raw, leave robot:= out. (Lab 4:
-some robots put their camera topics under their name, some don't.)
-
-This starts the camera transform (numbers from settings.py), the staff tag
-detector, and localization, picked with localization:=
-    amcl          (default) AMCL on the map saved in Session 1 (Nav2's
-                  localization launch, no Nav2 driving). It matches the LiDAR
-                  against the map, which corrects the wheel odometry's drift.
-    slam          slam_toolbox, the SLAM that Nav2 uses, builds the map while
-                  the robot drives instead.
-    cartographer  Lab 4's Cartographer (slam_launch.py) does the same.
-    false         none, for checking the camera.
-With either SLAM, run the mission with the same -p localization:=..., and
-restart this launch before every run: the map starts where the robot stands.
-Only one of them may run at a time: they all publish map -> odom.
-
-AMCL uses our settings in config/amcl.yaml; params_file:=stock uses
-TurtleBot3's own instead. map:= picks AMCL's map: maze (the default, the 12/5
-scan), maze_drawn (drawn from maze.py; only if every panel sits on its tape
-line), or the full path to another map's .yaml.
+Only pass robot:= if the camera publishes on /<name>/image_raw.
+localization:= amcl (default, Nav2 localization only), slam, cartographer, or false.
+With slam or cartographer, give the mission the same value and restart this launch
+before each run, since the map starts wherever the robot is.
+map:= maze (12/5 scan) or maze_drawn (made from maze.py, only good if the panels are
+right on the tape lines).
 """
 import os
 
@@ -40,7 +25,7 @@ from maze_pusher.launch_parts import camera_transform_node
 
 
 def turtlebot_params():
-    """The TurtleBot3 Burger Nav2 parameter file (it moved between versions)."""
+    """Path to TurtleBot3's burger.yaml (location differs between versions)."""
     share = get_package_share_directory("turtlebot3_navigation2")
     for path in ("param/humble/burger.yaml", "param/burger.yaml"):
         if os.path.exists(os.path.join(share, path)):
@@ -49,7 +34,7 @@ def turtlebot_params():
 
 
 def tag_detector(context):
-    """The staff tag detector, reading /<robot>/image_raw, or /image_raw if no robot name is given."""
+    """ros2_aruco on /<robot>/image_raw, or /image_raw if robot is empty."""
     robot = LaunchConfiguration("robot").perform(context)
     prefix = f"/{robot}" if robot else ""
     aruco_params = os.path.join(get_package_share_directory("ros2_aruco"), "config", "aruco_parameters.yaml")
@@ -63,28 +48,26 @@ def tag_detector(context):
 
 
 def localization(context):
-    """AMCL on the saved map, SLAM while driving, or nothing (see the top of this file)."""
     mode = LaunchConfiguration("localization").perform(context)
     if mode == "slam":
-        # slam_toolbox's own settings file, as its online_sync launch uses, with
-        # a scan added every SLAM_TRAVEL of driving instead of every 50 cm.
+        # slam_toolbox's online_sync defaults, but add a scan every SLAM_TRAVEL instead of 0.5 m
         defaults = os.path.join(get_package_share_directory("slam_toolbox"), "config", "mapper_params_online_sync.yaml")
         return [Node(package="slam_toolbox", executable="sync_slam_toolbox_node", name="slam_toolbox", output="screen",
                      parameters=[defaults, {
                          "use_sim_time": False,
                          "minimum_travel_distance": settings.SLAM_TRAVEL,
-                         "map_update_interval": 1.0,  # redraw /map in RViz every second
+                         "map_update_interval": 1.0,  # redraw /map in RViz every 1 s
                      }])]
     if mode == "cartographer":
         lab4 = os.path.join(get_package_share_directory("turtlebot_controller"), "launch", "slam_launch.py")
         return [IncludeLaunchDescription(PythonLaunchDescriptionSource(lab4), launch_arguments={"rviz": "false"}.items())]
-    if mode in ("amcl", "true"):  # "true" was this argument's old default
+    if mode in ("amcl", "true"):  # older commands used localization:=true
         nav2 = os.path.join(get_package_share_directory("nav2_bringup"), "launch", "localization_launch.py")
         params = LaunchConfiguration("params_file").perform(context)
         if params == "stock":
             params = turtlebot_params()
         map_yaml = LaunchConfiguration("map").perform(context)
-        if "/" not in map_yaml:  # just a name, like maze_drawn: a map in our maps/ folder
+        if "/" not in map_yaml:  # bare name, look in our maps/ folder
             map_yaml = os.path.join(get_package_share_directory("maze_pusher"), "maps",
                                     map_yaml.removesuffix(".yaml") + ".yaml")
         return [IncludeLaunchDescription(

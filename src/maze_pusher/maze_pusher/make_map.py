@@ -1,19 +1,16 @@
-"""Draw the maze map straight from maze.py: every wall exactly where the plan puts it.
+"""Draw a map straight from the walls in maze.py (use with map:=maze_drawn).
 
     ros2 run maze_pusher make_map src/maze_pusher/maps/maze_drawn
 
-writes maze_drawn.pgm and maze_drawn.yaml; use them with map:=maze_drawn. This
-map only fits if every panel sits on its tape line. The pixels are 1 inch, so
-every wall lands exactly on a pixel edge. The map is placed in the same frame
-as the 12/5 scan, so the same MAP_TO_GRID works for both maps. Draw it again
-after changing MAP_TO_GRID.
+Only matches the real maze if every panel is on its tape line. Uses the same
+frame as the 12/5 scan, so redraw it after changing MAP_TO_GRID.
 """
 import sys
 
 from maze_pusher import maze
 
-RESOLUTION = 0.0254  # meters per pixel: 1 inch, so a 16 inch cell is exactly 16 pixels
-MARGIN = 0.3048      # unknown space drawn around the maze (12 pixels)
+RESOLUTION = 0.0254  # 1 in/px, so walls land on pixel edges (16 in cells)
+MARGIN = 0.3048      # 12 px of unknown around the maze
 WALL_PIXELS = 2
 
 
@@ -41,14 +38,13 @@ def draw(prefix):
                 if 0 <= r < n and 0 <= c < n:
                     image[r][c] = wall
 
-    # Put the grid where MAP_TO_GRID says it is, so AMCL sees these walls where
-    # it sees them on the scan. AMCL reads every pixel half a pixel toward -x
-    # and -y from where it really is, so move the origin half a pixel back.
+    # offset by MAP_TO_GRID to line up with the scan, plus half a pixel since
+    # AMCL reads each pixel half a pixel toward -x/-y
     ox = low + maze.MAP_TO_GRID.x + RESOLUTION / 2
     oy = low + maze.MAP_TO_GRID.y + RESOLUTION / 2
     with open(prefix + ".pgm", "wb") as f:
         f.write(f"P5\n{n} {n}\n255\n".encode())
-        for row in reversed(image):  # the image's first row is the top of the map
+        for row in reversed(image):  # pgm starts at the top row
             f.write(bytes(row))
     name = prefix.rsplit("/", 1)[-1]
     with open(prefix + ".yaml", "w") as f:

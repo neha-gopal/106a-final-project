@@ -1,4 +1,4 @@
-# Stays on Gary's computer only
+# Personal notes, not part of the project
 local-only/
 
 # ROS 2 build outputs (colcon)
@@ -21,14 +21,6 @@ venv/
 *.mp4
 *.mov
 *.avi
-
-# LaTeX build files
-*.aux
-*.out
-*.toc
-*.synctex.gz
-*.fdb_latexmk
-*.fls
 
 # Editors and OS
 .vscode/

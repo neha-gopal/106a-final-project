@@ -1,19 +1,18 @@
-"""The three motions every drive and push is made of (plan Sections 5 and 7).
+"""Basic motions: Turn, Straight, BackUp, Wait.
 
-Each one is given the robot's odometry pose every control tick and returns
-(v, w), the forward speed and turn rate to send. It sets done when finished.
-All poses here are in the odom frame, which is smooth (no AMCL jumps).
+step(pose, dt) takes the odom pose and returns (v, w). We use odom here
+since it's smooth (no AMCL jumps).
 """
 import math
 
 from maze_pusher import settings
 from maze_pusher.geometry import wrap
 
-MAX_V = 0.22
+MAX_V = 0.22  # m/s, Burger top speed
 
 
 class Turn:
-    """Turn in place to a heading: w = k_theta * wrap(heading - theta), at most TURN_RATE."""
+    """Turn in place to a heading. w = K_TURN * wrap(heading - theta), capped at TURN_RATE."""
 
     def __init__(self, heading):
         self.heading = heading
@@ -34,13 +33,10 @@ class Turn:
 
 
 class Straight:
-    """Drive base_link from start to end along a straight line (the Lab 8 point-offset law).
+    """Drive base_link from start to end with the point-offset controller from Lab 8.
 
-    The tracked point p sits a distance l ahead of base_link. Its desired
-    position p_d slides along the line at the given speed and stops l past
-    end, so base_link stops at end. The control law
+    p is a point l ahead of base_link. p_d slides along the line and stops l past end.
         [v, w] = A(theta)^-1 (p_d_dot + k (p_d - p))
-    makes the error p_d - p shrink like e^(-k t).
     """
 
     def __init__(self, start, end, speed):
@@ -48,11 +44,11 @@ class Straight:
         dx, dy = end[0] - start[0], end[1] - start[1]
         self.length = math.hypot(dx, dy)
         self.dir = (dx / self.length, dy / self.length) if self.length > 1e-9 else (1.0, 0.0)
-        self.s = 0.0          # how far p_d has moved along the line
+        self.s = 0.0          # distance p_d has moved along the line
         self.done = self.length < 0.003
 
     def progress(self, pose):
-        """How far base_link has come along the line."""
+        """Distance base_link has traveled along the line."""
         return (pose.x - self.start[0]) * self.dir[0] + (pose.y - self.start[1]) * self.dir[1]
 
     def step(self, pose, dt):
@@ -71,27 +67,21 @@ class Straight:
         v = c * ux + s * uy
         w = (-s * ux + c * uy) / l
         v = min(max(v, 0.0), min(MAX_V, 1.5 * self.speed))
-        v = max(v, settings.MIN_DRIVE_SPEED)  # the real robot rounds tiny speeds to 0 and would never arrive
+        v = max(v, settings.MIN_DRIVE_SPEED)  # robot rounds tiny speeds to 0
         w = max(-settings.MAX_TURN_RATE, min(settings.MAX_TURN_RATE, w))
         return v, w
 
 
 class BackUp:
-    """Back straight up by distance, holding the heading: v < 0, w = k_theta * wrap(theta0 - theta).
+    """Back up a distance while holding a heading (odom). Stops early if wall_behind() is True.
 
-    The point-offset law is unstable driving backward, so it is not used here.
-    The camera faces forward, so backing up is the one move the robot makes
-    blind. wall_behind() asks the LiDAR, and the back-up ends early if it says yes.
-
-    heading (odom frame) is the heading to hold; it defaults to the one at the
-    start. After a push, the mission passes the corridor's own direction: a
-    push can end a few degrees off it, and backing up that crooked in a narrow
-    corridor drifts toward a side wall, which then counts as "behind" and
-    stops the back-up before the camera is far enough back to see the box.
+    Uses heading control only, since the point-offset law is unstable in reverse.
     """
 
     def __init__(self, start, distance, wall_behind=lambda: False, heading=None):
         self.start, self.distance, self.wall_behind = start, distance, wall_behind
+        # after a push the mission passes the corridor heading, so a slightly crooked
+        # push doesn't make us drift into a side wall while backing up
         self.heading = start.theta if heading is None else heading
         self.done = distance <= 0
 
@@ -105,12 +95,10 @@ class BackUp:
 
 
 def rear_gap(points, side=0.02):
-    """How far behind the robot's back the nearest point is that it would back into.
+    """Gap from the robot's back to the nearest point it would back into, or inf.
 
-    points are (x, y) in the base_link frame. Only points behind the back and
-    inside the strip the body sweeps when it backs straight (its width plus
-    side meters a side) count. No such point means nothing is behind: infinity.
-    Boxes are lower than the LiDAR, so this only ever sees walls.
+    points are (x, y) in base_link. Only points in the strip the body sweeps
+    (half width + side) count. Boxes are below the LiDAR, so this only sees walls.
     """
     half = settings.BODY_HALF_WIDTH + side
     return min((-x - settings.BODY_BACK for x, y in points if x < -settings.BODY_BACK and abs(y) < half),
@@ -118,7 +106,7 @@ def rear_gap(points, side=0.02):
 
 
 class Wait:
-    """Stand still for a while (to collect tag detections)."""
+    """Stand still for some seconds (to collect tag detections)."""
 
     def __init__(self, seconds):
         self.left = seconds

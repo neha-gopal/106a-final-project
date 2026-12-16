@@ -1,11 +1,10 @@
-"""Everything the robot would provide, simulated: no TurtleBot needed.
+"""Simulated robot (sim_node + camera TF) so the mission can run without a TurtleBot.
 
     ros2 launch maze_pusher sim.launch.py layout:=L1
-    ros2 run maze_pusher mission --ros-args -p layout:=L1     # in a second terminal
+    ros2 run maze_pusher mission --ros-args -p layout:=L1
 
-Add mission:=true to start the mission node from here instead. The fake
-robot publishes map -> odom like AMCL or SLAM would, so every localization
-mode of the mission works here.
+Or add mission:=true to start the mission from here. sim_node publishes
+map -> odom itself, so any localization setting works.
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument

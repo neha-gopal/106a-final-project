@@ -18,8 +18,8 @@ def generate_launch_description():
         'robot',
         description='Your TurtleBot name, e.g. apple. The camera publishes under it.')
 
-    # base_link -> camera. The TurtleBot description has no camera link, so without
-    # this every ar_marker_N frame is an orphan with no relationship to the map.
+    # base_link -> camera. The TurtleBot description has no camera link, so the
+    # ar_marker frames can't connect to the map without this.
     camera_tf = Node(
         package='tf2_ros',
         executable='static_transform_publisher',
@@ -32,8 +32,7 @@ def generate_launch_description():
         ],
     )
 
-    # The camera topics are namespaced per robot, so they cannot live in the yaml.
-    # These two entries override whatever the params file says.
+    # camera topics are namespaced per robot, so they're set here instead of in the yaml
     aruco = Node(
         package='ros2_aruco',
         executable='aruco_node',

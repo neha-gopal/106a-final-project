@@ -1,15 +1,6 @@
-"""Push planner: A* over where the robot and the boxes are (plan Section 6).
+"""A* push planner over (robot, block, obstacle) cells, with Sokoban push rules.
 
-A state is the robot's cell plus each box's cell. The robot tries a move
-north, east, south, or west. If the next cell is free it walks there. If the
-next cell holds a box, the move is a push: allowed only when the cell beyond
-the box is free with no wall in between. Then the box moves one cell and the
-robot takes its place. This is the box-pushing rule from the game Sokoban.
-
-In L5 the robot must also leave the maze at the end, so the goal becomes
-"block on the target and robot on the exit". The exit is outside the grid,
-through the gap in the top wall: the robot may walk out there, but no box
-can ever be pushed out.
+For L5 the goal also needs the robot on the exit cell, just outside the top gap.
 """
 import heapq
 from collections import deque
@@ -18,7 +9,7 @@ from dataclasses import dataclass
 from maze_pusher import maze
 
 WALK_COST = 1
-PUSH_COST = 3  # pushes are slow and are where errors happen
+PUSH_COST = 3  # pushes are slow and most errors happen there
 
 
 @dataclass(frozen=True)
@@ -29,15 +20,14 @@ class Move:
 
 
 def plan(robot, block, obstacle=None, target=maze.TARGET, exit=None):
-    """Cheapest list of Moves that gets the block onto target, or None if no plan exists.
+    """Cheapest list of Moves that gets the block onto target, or None.
 
-    With exit given, the robot must also end on that cell (it walks out of the maze).
+    If exit is given, the robot also has to end on that cell.
     """
     start = (robot, block, obstacle)
 
     def estimate(state):
-        # The block needs at least this many pushes, so this never overestimates
-        # (walking out to the exit only adds cost).
+        # each push moves the block one cell, so this never overestimates
         (bc, br), (tc, tr) = state[1], target
         return PUSH_COST * (abs(bc - tc) + abs(br - tr))
 
@@ -65,7 +55,7 @@ def _moves(state, exit=None):
     robot, block, obstacle = state
     for direction in maze.DIRECTIONS:
         nxt = maze.neighbor(robot, direction)
-        if maze.blocked(robot, direction) and nxt != exit:  # the robot (never a box) may walk out the exit
+        if maze.blocked(robot, direction) and nxt != exit:  # only the robot can leave through the exit
             continue
         if nxt in (block, obstacle):
             box = "block" if nxt == block else "obstacle"
@@ -88,7 +78,7 @@ def _path(came_from, state):
 
 
 def walk_path(start, goal, occupied=()):
-    """Shortest list of walk directions from start to goal, avoiding occupied cells. None if unreachable."""
+    """BFS for walk directions from start to goal around occupied cells. None if unreachable."""
     queue = deque([start])
     came_from = {start: None}
     while queue:
