@@ -9,7 +9,7 @@ Team: Gary Uppal, Neha Gopal, Anchita Ganesh, Erson Payopay.
 The repo is a ROS 2 Humble workspace. On the lab computers we built it inside the same `ros2` Distrobox we used for the labs.
 
 ```bash
-git clone https://github.com/GarySUppal/106a-final-project.git
+git clone https://github.com/neha-gopal/106a-final-project.git
 cd 106a-final-project
 colcon build --symlink-install
 source install/setup.bash
